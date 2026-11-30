@@ -109,10 +109,15 @@ Mỗi cảnh báo gửi tối đa 1 lần/ngày. Đây chỉ là **chú ý**: lu
 ### Kiểm tra trước khi mua (thẻ trên trang mã, dùng lúc 14h15–14h29, cả trên điện thoại)
 Thẻ đầu trang mã (khi kế hoạch có vùng mua và đang xem phiên mới nhất). App lấy nến hôm nay đang chạy của mã và VNINDEX, phân tích lại như lúc tự mua thử nghiệm, rồi hiện từng điều kiện của **kịch bản mua đẹp** với ✓ / ✗ / – (không áp dụng):
 - có điểm mua · giá trong vùng mua (vượt cận trên = không mua đuổi) · lời/lỗ ≥ 2 · giá ở nửa trên biên độ phiên · phiên quay đầu (LPS, Backup) · KL đã khớp < 0,85 lần TB20 (Phá trần: trên trần và KL ≥ 0,85 × 1,5 lần) · đủ 2 phiên lùi KL thấp nếu vừa có phiên bán mạnh.
+- **Khớp lệnh không bị xả** (chỉ bảng kiểm tra, khi xem phiên hôm nay; `intraday.tape_item`): đọc thẻ *Khớp lệnh hôm nay*, chưa đạt khi mua chủ động < 40% **hoặc** lệnh lớn (≥ 500 triệu) bán ròng quá 15% tổng KL khớp → kết luận thành *Chờ*. **Chưa kiểm chứng** (nguồn khớp lệnh chỉ có hôm nay nên không backtest được), không vào `good_setup` / sổ thử nghiệm; nguồn lỗi thì mục này hiện "–" và không chặn kết luận.
 - **Kết luận**: Nên vào (bước 1 = 1/3) · Nên vào với ½ rủi ro (đèn vàng) · Đạt nhưng đèn đỏ: không mở lệnh mới · Chờ (lý do đầu tiên chưa đạt) · Không vào (không có điểm mua, lời/lỗ < 2, đã vượt cận trên).
 - **Khối lượng gợi ý** theo vốn, % rủi ro/lệnh (thẻ Rủi ro danh mục) × hệ số đèn, khoảng cắt lỗ, lô 100; bước 1 = 1/3; tổng rủi ro danh mục sau khi mua đủ so với ngưỡng.
 - Tự kiểm tra lại mỗi phút trong giờ giao dịch; có nút **Kiểm tra lại**. Ngoài giờ thì theo nến ngày gần nhất (để chuẩn bị cho phiên tới) và so **KL cả ngày** với 1 lần TB20 (Phá trần 1,5 lần), tương đương ngưỡng 0,85 lần lúc 14h20. Trong phiên, KL so với TB20 chỉ chuẩn trong 14h10–14h29.
 - Cùng một nguồn luật với sổ lệnh thử nghiệm (`intraday.checklist`, `good_setup` gọi lại nó), API `GET /api/symbols/{mã}/check`.
+
+### Khớp lệnh hôm nay (thẻ trên trang mã, `GET /api/symbols/{mã}/trades`)
+Từng lệnh khớp trong ngày (mới nhất trước), **mua / bán chủ động** (% và KL), **delta**, nút lọc **lệnh lớn** (giá trị ≥ 500 triệu đồng) và tổng mua/bán của lệnh lớn. Tự tải lại mỗi phút trong giờ giao dịch khi tab đang mở. Dùng để đọc lực cung cầu theo Wyckoff: giá giảm mà toàn lệnh nhỏ là cung yếu, lệnh bán lớn dồn dập là đang xả.
+Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo 10 cp nên app nhân 10); chỉ có dữ liệu hôm nay nên **chỉ để xem**, không dùng cho luật mua hay backtest. Lệnh ATO/ATC không có chiều mua/bán nên không tính vào chủ động. Nguồn lỗi thì thẻ báo lỗi, phần khác của trang không ảnh hưởng.
 
 ### Sổ lệnh thử nghiệm: tự mua lúc 14h10–14h29 (`intraday.auto_buy`, `core/paper.py`)
 
@@ -148,12 +153,13 @@ Tin Telegram lúc 15:30 có mục "Sổ thử nghiệm" liệt kê các lệnh v
 
 **Phân tích:**
 - Trang **Kết quả** có thẻ "Sổ lệnh thử nghiệm". Thẻ thống kê % thắng, % cắt lỗ và R TB (đã trừ phí, thuế, trượt giá), chia theo loại kế hoạch, đèn, KL, lời/lỗ và vị trí giá.
+  - Cột **Lịch sử 19–23 · 24–26**: R TB của cùng nhóm trong *backtest kịch bản mua đẹp* (xem phần Backtest), để so sổ với lịch sử. Nhóm sổ chưa có lệnh vẫn hiện số lịch sử.
+  - Khối **Điều kiện nào giúp thắng?**: các biến thể bỏ / thêm từng điều kiện của backtest đó, kèm kết luận.
 - Xem trên terminal: `.venv\Scripts\python -m app.core.paper`.
-- **Xem lại hằng tuần (16:00 thứ 6):** `scripts\weekly-review.bat` chạy Claude Code ở chế độ chỉ đọc. Claude đọc sổ thử nghiệm (`app.core.paper --review`), luật mua và skill, rồi ghi `logs
-eview-YYYYMMDD.md` (lệnh thua và dấu hiệu bị bỏ qua, lệnh thắng, giả thuyết sửa luật) và gửi tóm tắt Telegram. Claude không tự sửa luật. Báo cáo tách 2 loại phát hiện:
+- **Xem lại hằng tuần (16:00 thứ 6):** `scripts\weekly-review.bat` chạy lại `app.rank_bt` và `app.setup_bt` (khoảng 5 phút), rồi chạy Claude Code ở chế độ chỉ đọc. Claude đọc sổ thử nghiệm (`app.core.paper --review`, có cả backtest cùng luật), luật mua và skill, rồi ghi `logs\review-YYYYMMDD.md` (lệnh thua và dấu hiệu bị bỏ qua, lệnh thắng, giả thuyết sửa luật) và gửi tóm tắt Telegram. Claude không tự sửa luật. Báo cáo tách 2 loại phát hiện:
   - **Lỗi lệch so với luật skill**: sửa được ngay, sau khi bạn duyệt.
-  - **Đổi luật**: chỉ đề xuất khi cả sổ có ≥ 50 lệnh đã đóng, hoặc khi có ≥ 100 lệnh đã đóng để so giữa các nhóm (mỗi nhóm ≥ 30 lệnh). Đề xuất phải kiểm lại bằng backtest.
-  - Thứ 6 cuối mỗi tháng có thêm **tổng kết tháng**, so với các tháng trước và với backtest.
+  - **Đổi luật**: bằng chứng chính là backtest cùng luật. Biến thể nào tốt hơn "Đủ luật" ≥ 0,1R ở cả 2019–23 lẫn 2024–26 (mỗi giai đoạn ≥ 100 lệnh) thì được đề xuất ngay. Sổ thử nghiệm dùng để kiểm thực tế có giống backtest không: kết luận cho cả sổ cần ≥ 50 lệnh đã đóng, so giữa các nhóm cần ≥ 100 lệnh đã đóng (mỗi nhóm ≥ 30 lệnh).
+  - Thứ 6 cuối mỗi tháng có thêm **tổng kết tháng**, so với các tháng trước và với backtest cùng luật.
   Bạn duyệt rồi mới sửa `good_setup`, `plan.py` hoặc skill.
 - Kết quả không được lưu sẵn mà tính lại từ phiên mua mỗi lần xem, nên đổi luật bán thì kết quả cũ cũng đổi theo.
 
@@ -292,6 +298,16 @@ Giới hạn:
 - Trượt giá theo bước giá + thanh khoản là ước lượng, chưa theo độ sâu sổ lệnh thật và khối lượng đặt.
 
 Kết quả 28/11/2026 với trượt giá tự tính (TB 0,33%/chiều): R TB theo luật ẩn 2019–23 +0,51 (cố định 0,25%: +0,57), 2024–26 −0,06 (−0,05). Một số lệnh "LPS mới" khớp sát cắt lỗ (vd rủi ro 0,04%) nên R rất âm dù lỗ tiền chỉ ~3%, làm R TB nhóm này dao động mạnh.
+
+**Backtest kịch bản mua đẹp** (`app/setup_bt.py`): backtest ở trên khớp lệnh giới hạn theo tín hiệu, còn luật bạn mua thật (bảng *Kiểm tra trước khi mua*) và sổ thử nghiệm dùng **kịch bản mua đẹp**. Bản này chạy đúng luật đó:
+```bat
+.venv\Scripts\python -m app.setup_bt                                  :: mọi mã từ 2019-06-01, ~5 phút, ghi bảng setup_bt
+.venv\Scripts\python -m app.setup_bt --symbols TCH,DPG --from 2024-01-01   :: thử nhanh, không ghi bảng
+```
+- Mỗi phiên, mọi mã GT TB20 ≥ `MIN_LIQ_BIL` được phân tích lại chỉ với dữ liệu tới phiên đó. Mã có kế hoạch mua, giá đóng cửa trong vùng mua và đạt các điều kiện của `intraday.checklist` theo **nến cả ngày** (KL cả ngày < 1 lần TB20, Phá trần ≥ 1,5 lần) thì mua ở **giá đóng cửa**, rồi bán theo luật (`positions.simulate`, có T+2). Mỗi mã một lệnh mỗi lúc. Mọi màu đèn đều mua, kết quả có nhóm theo đèn như sổ thử nghiệm.
+- **Biến thể** (`VARIANTS`): *Đủ luật* · bỏ từng điều kiện (giá nửa trên phiên, phiên quay đầu, điều kiện KL, 2 phiên lùi sau bán mạnh, lời/lỗ ≥ 2) · *Chỉ cần trong vùng mua* · *Thêm: MCDX có đỏ*. Cách đọc: bỏ một điều kiện mà R TB **kém hơn Đủ luật ở cả 2019–23 lẫn 2024–26** thì điều kiện đó có ích; tốt hơn ở cả hai thì đáng xem xét bỏ; ngược chiều giữa hai giai đoạn thì chưa rõ; giai đoạn dưới 30 lệnh là chưa đủ mẫu.
+- Kết quả: bảng `setup_bt` (thẻ Sổ lệnh thử nghiệm trên trang **Kết quả**: cột *Lịch sử 19–23 · 24–26* và khối *Điều kiện nào giúp thắng?*), chi tiết từng lệnh `logs\setup-bt-YYYYMMDD.csv` (cột `variant`). Task thứ 6 chạy lại mỗi tuần.
+- Giới hạn: mua giá đóng cửa, còn sổ thử nghiệm mua giá lúc 14h10–14h25 (ATC có thể khác); chỉ mã đang niêm yết; giá đã điều chỉnh; giả định khớp đủ khối lượng.
 
 **Chấm điểm tín hiệu thật** (trang **Kết quả**, mục "Tín hiệu đã báo"): mỗi tín hiệu mua đã báo (lần đầu, không bị ẩn theo đèn) được chấm theo đúng luật backtest: có khớp vùng vào trong 10 phiên không (chờ khớp / không khớp / đang giữ / đã đóng), rồi bán theo luật được bao nhiêu R sau phí + trượt giá. So với R TB backtest để biết hệ thống còn hoạt động như kỳ vọng không. Tín hiệu tạo lại bằng `scan --from` được đánh dấu (`signals.replay = 1`) và mặc định không tính; các tín hiệu có trước khi thêm cột này đều coi là tạo lại.
 

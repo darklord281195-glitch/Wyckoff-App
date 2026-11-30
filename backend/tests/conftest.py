@@ -11,6 +11,16 @@ def _offline(*a, **k):
 
 
 @pytest.fixture(autouse=True)
+def no_telegram(monkeypatch):
+    """Không bao giờ gửi Telegram thật khi chạy test (máy đã cấu hình .env thì tin mã giả AAA/BBB sẽ tới điện thoại).
+    Test cần kiểm tra tin nhắn thì tự monkeypatch notify.enabled / send_text sau fixture này."""
+    from app import notify
+    monkeypatch.setattr(notify, "enabled", lambda: False)
+    monkeypatch.setattr(notify, "send_text", lambda *a, **k: None)
+    monkeypatch.setattr(notify, "send_photo", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     real_get_foreign, real_sync = foreign.get_foreign, fundamentals.sync
     monkeypatch.setattr(api, "get_foreign", lambda conn, code, end=None, n=foreign.MAX_SESSIONS:

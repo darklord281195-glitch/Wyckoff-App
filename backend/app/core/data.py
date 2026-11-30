@@ -14,6 +14,30 @@ MATCH_TOL = 0.005                     # giá đóng cửa các phiên trùng: l�
 FALLBACK_USED: set[str] = set()       # mã đã phải lấy từ nguồn dự phòng (đọc sau mỗi lần đồng bộ, vd lần quét)
 
 
+TRADES_API = "https://bgapidatafeed.vps.com.vn/getliststocktrade/{s}"   # khớp lệnh hôm nay (VPS, API không chính thức)
+BIG_VALUE = 500                       # lệnh lớn: giá trị ≥ 500 triệu đồng
+
+
+def summarize_trades(raw: list[dict]) -> dict:
+    """Khớp lệnh hôm nay từ VPS -> mới nhất trước + mua/bán chủ động. KL của VPS tính theo 10 cp; side B/S = mua/bán
+    chủ động, rỗng = đợt ATO/ATC (không tính vào chủ động)."""
+    items = [dict(t=x["time"], p=x["lastPrice"], chg=float(x.get("change") or 0), v=x["lastVol"] * 10, side=x.get("side") or "")
+             for x in raw]
+    buy = sum(x["v"] for x in items if x["side"] == "B")
+    sell = sum(x["v"] for x in items if x["side"] == "S")
+    big = [x for x in items if x["v"] * x["p"] / 1000 >= BIG_VALUE]        # p nghìn đồng -> triệu đồng
+    return dict(at=items[-1]["t"] if items else None, n=len(items), total=sum(x["v"] for x in items), buy=buy, sell=sell,
+                buy_pct=round(100 * buy / (buy + sell)) if buy + sell else None, delta=buy - sell,
+                big_buy=sum(x["v"] for x in big if x["side"] == "B"), big_sell=sum(x["v"] for x in big if x["side"] == "S"),
+                items=items[::-1])
+
+
+def fetch_trades(sym: str) -> dict:
+    """Khớp lệnh hôm nay của một mã (chỉ để xem, nguồn không có lịch sử nên không dùng cho luật / backtest)."""
+    req = urllib.request.Request(TRADES_API.format(s=sym.upper()), headers=HEADERS)
+    return summarize_trades(json.load(urllib.request.urlopen(req, timeout=10)) or [])
+
+
 class Rows(list):
     """Danh sách nến kèm nguồn (src) để nơi ghi DB biết dữ liệu dự phòng thì chỉ được nối thêm."""
     src = "vndirect"

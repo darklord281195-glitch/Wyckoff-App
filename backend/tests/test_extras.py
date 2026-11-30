@@ -205,3 +205,16 @@ def test_peer_medians(tmp_path, monkeypatch):
     m = F.peer_medians(conn, list(data), "2026-09-30")
     assert (m["n"], m["roe"], m["margin"], m["np_growth"], m["pe"]) == (3, 10.0, 25.0, 0.0, None)   # ROE 10/20/4, biên 25/25/2
     assert F.peer_medians(conn, ["A", "D"], "2026-09-30") is None                                     # dưới 3 mã: không so
+
+
+def test_summarize_trades_vps():
+    """Khớp lệnh VPS: KL theo 10 cp, mới nhất trước, ATC (side rỗng) không tính chủ động, lệnh lớn ≥ 500 triệu."""
+    from app.core.data import summarize_trades
+    raw = [dict(time="09:15:00", lastPrice=18.45, lastVol=5480, side="", change="0.25"),
+           dict(time="10:00:01", lastPrice=18.5, lastVol=3000, side="B", change="0.3"),     # 30.000 cp × 18.500 = 555 triệu
+           dict(time="10:00:05", lastPrice=18.4, lastVol=100, side="S", change="0.2")]
+    s = summarize_trades(raw)
+    assert s["total"] == 85800 and s["buy"] == 30000 and s["sell"] == 1000 and s["delta"] == 29000
+    assert s["buy_pct"] == 97 and s["big_buy"] == 30000 and s["big_sell"] == 0
+    assert s["at"] == "10:00:05" and s["items"][0]["t"] == "10:00:05" and s["items"][0]["v"] == 1000
+    assert summarize_trades([])["buy_pct"] is None

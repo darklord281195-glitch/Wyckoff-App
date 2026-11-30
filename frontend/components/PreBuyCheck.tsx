@@ -12,14 +12,14 @@ const TONE: Record<BuyCheck["verdict"], { bg: string; fg: string }> = {
 const LIGHT_VN: Record<string, string> = { green: "xanh", yellow: "vàng", red: "đỏ" };
 
 /** Giờ Việt Nam đang trong phiên (thứ 2–6, 9:00–15:00): tự kiểm tra lại mỗi phút. */
-const inSession = () => {
+export const inSession = () => {
   const t = new Date(Date.now() + 7 * 3600e3);
   const m = t.getUTCHours() * 60 + t.getUTCMinutes();
   return t.getUTCDay() >= 1 && t.getUTCDay() <= 5 && m >= 540 && m <= 900;
 };
 
 /** Lỗi từ api(): "Error: 502 {"detail":"..."}" -> chỉ lấy phần detail. */
-const errText = (e: unknown) => {
+export const errText = (e: unknown) => {
   const s = String(e).replace(/^Error: \d+ /, "");
   try { return JSON.parse(s).detail ?? s; } catch { return s; }
 };
@@ -38,7 +38,10 @@ export default function PreBuyCheck({ sym }: { sym: string }) {
   useEffect(() => {
     setD(null); load();
     const id = setInterval(() => { if (inSession() && document.visibilityState === "visible") load(); }, 60_000);
-    return () => clearInterval(id);
+    // quay lại tab thì kiểm tra ngay, không chờ tới lượt 1 phút
+    const onShow = () => { if (inSession() && document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onShow); };
   }, [load]);
 
   const tone = d ? TONE[d.verdict] : TONE.no;

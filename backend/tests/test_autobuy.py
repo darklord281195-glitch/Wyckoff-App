@@ -126,7 +126,16 @@ def test_live_check_with_fake_fetch(tmp_path, monkeypatch):
     monkeypatch.setattr(it, "analyse", lambda R, *a: dict(plan=PLAN, range=dict(res=11)))
     monkeypatch.setattr(it, "traffic_light", lambda *a: dict(light="yellow"))
     fetch = lambda s, days: bars()[-3:]
-    out = it.live_check(conn, "aaa", fetch=fetch, now=NOW)
+    tape = lambda buy_pct, big_sell: lambda s: dict(n=10, total=1_000_000, buy_pct=buy_pct, big_buy=0, big_sell=big_sell)
+    out = it.live_check(conn, "aaa", fetch=fetch, now=NOW, trades=tape(55, 0))
     assert (out["sym"], out["d"], out["live"], out["verdict"]) == ("AAA", TODAY, True, "half") and "đặt LO" in out["note"]
-    later = it.live_check(conn, "AAA", fetch=fetch, now=NOW + dt.timedelta(hours=2))          # 16h20: phiên đã đóng
+    assert out["items"][-1]["key"] == "tape" and out["items"][-1]["ok"]
+    later = it.live_check(conn, "AAA", fetch=fetch, now=NOW + dt.timedelta(hours=2), trades=tape(55, 0))   # 16h20: đã đóng
     assert not later["live"] and "đã đóng" in later["note"]
+    # khớp lệnh nghiêng về bán: bảng kiểm tra chuyển sang Chờ; nguồn lỗi thì bỏ qua mục này, không chặn
+    assert it.live_check(conn, "AAA", fetch=fetch, now=NOW, trades=tape(30, 0))["verdict"] == "wait"
+    assert it.live_check(conn, "AAA", fetch=fetch, now=NOW, trades=tape(55, 200_000))["verdict"] == "wait"
+    def boom(s):
+        raise OSError("mạng")
+    out = it.live_check(conn, "AAA", fetch=fetch, now=NOW, trades=boom)
+    assert out["verdict"] == "half" and out["items"][-1]["ok"] is None

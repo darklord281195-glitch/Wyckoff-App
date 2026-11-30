@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS rank_bt_ref (          -- như rank_bt nhưng cho cô
   period TEXT PRIMARY KEY, months INT, top_n INT, hold INT, top_ret REAL, elig_ret REAL, liq_ret REAL, vni_ret REAL,
   beat_pct REAL, top_win REAL, ic REAL, ic_w REAL, ic_t REAL, ic_f REAL, updated TEXT
 );
+CREATE TABLE IF NOT EXISTS setup_bt (             -- backtest kịch bản mua đẹp (app.setup_bt): biến thể luật × nhóm của sổ thử nghiệm × giai đoạn
+  variant TEXT NOT NULL, grp TEXT NOT NULL, label TEXT NOT NULL, period TEXT NOT NULL,
+  n INTEGER, win REAL, avg_r REAL, ci_lo REAL, ci_hi REAL, stop REAL, hit_t1 REAL, timeout REAL,   -- win/stop/hit_t1/timeout là %
+  verdict TEXT, updated TEXT,                      -- verdict: so với "Đủ luật" ở cả 2019–23 lẫn 2024–26 (dòng tổng của biến thể)
+  PRIMARY KEY (variant, grp, label, period)
+);
 CREATE TABLE IF NOT EXISTS rank_bt (              -- kiểm chứng lịch sử Top tiềm năng theo giai đoạn (app.rank_bt); lợi nhuận %/hold phiên
   period TEXT PRIMARY KEY, months INT, top_n INT, hold INT, top_ret REAL, elig_ret REAL, liq_ret REAL, vni_ret REAL,
   beat_pct REAL, top_win REAL, ic REAL, ic_w REAL, ic_t REAL, ic_f REAL, updated TEXT

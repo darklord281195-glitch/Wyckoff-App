@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { api, fullDate, num, price, type Paper, type PaperReview, type PaperStats } from "@/lib/api";
+import { api, fullDate, num, price, type BtCell, type Paper, type PaperReview, type PaperStats } from "@/lib/api";
 
 const r = (x: number | null | undefined) => (x == null ? "–" : (x > 0 ? "+" : "") + num(x, 2) + "R");
 const cls = (x: number | null | undefined) => (x == null ? "muted" : x >= 0 ? "up" : "down");
 const p = (x: number | null) => (x == null ? "–" : num(x) + "%");
 const LIGHT: Record<string, string> = { green: "xanh", yellow: "vàng", red: "đỏ" };
+const PERIODS = ["2019–23", "2024–26"];       // hai giai đoạn kiểm chứng của backtest cùng luật
 
 // markdown tối giản của báo cáo: **đậm**, `mã`, tiêu đề #/##, gạch đầu dòng lồng nhau
 const inline = (t: string): ReactNode[] => t.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((x, i) =>
@@ -22,9 +23,50 @@ function Md({ text }: { text: string }) {
   })}</div>;
 }
 
+/** R TB cùng nhóm trong backtest cùng luật, hai giai đoạn; rê chuột xem số lệnh và % thắng. */
+function Bt({ c }: { c?: BtCell }) {
+  return <td className="n" style={{ whiteSpace: "nowrap" }}>{PERIODS.map((k, i) => {
+    const x = c?.[k];
+    return <Fragment key={k}>{i > 0 && " · "}<span className={x ? cls(x.avg_r) : "muted"}
+      title={x ? `${k}: ${x.n} lệnh, thắng ${num(x.win)}%` : undefined}>{x ? r(x.avg_r) : "–"}</span></Fragment>;
+  })}</td>;
+}
+
 function Cells({ s }: { s: PaperStats }) {
   return <><td className="n">{s.n}</td><td className="n">{s.closed}</td><td className="n">{p(s.win)}</td>
-    <td className="n">{p(s.stop)}</td><td className={`n ${cls(s.avg_r)}`}>{r(s.avg_r)}</td></>;
+    <td className="n">{p(s.stop)}</td><td className={`n ${cls(s.avg_r)}`}>{r(s.avg_r)}</td><Bt c={s.bt} /></>;
+}
+
+/** Backtest cùng luật mua đẹp: bỏ / thêm từng điều kiện rồi so với Đủ luật ở cả hai giai đoạn. */
+function Variants({ d }: { d: Paper }) {
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <b>Điều kiện nào giúp thắng? · backtest 2019–2026 cùng luật{d.bt_updated ? ` · chạy ${fullDate(d.bt_updated)}` : ""}</b>
+      <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+        App chạy lại đúng luật mua đẹp trên dữ liệu cũ: mua giá đóng cửa phiên đạt đủ điều kiện (KL cả ngày dưới TB20), bán
+        theo luật, mọi màu đèn. Bỏ một điều kiện mà kết quả <b>kém hơn ở cả hai giai đoạn</b> thì điều kiện đó có ích. Chỉ để
+        đề xuất, luật chưa đổi.
+      </p>
+      <div className="tbl">
+        <table>
+          <thead><tr><th>Luật</th>{PERIODS.map((k) => <th key={k}>{k}: lệnh · thắng · R TB</th>)}<th>So với Đủ luật</th></tr></thead>
+          <tbody>
+            {d.variants.map((v, i) => (
+              <tr key={v.variant}>
+                <td>{i === 0 ? <b>{v.variant}</b> : v.variant}</td>
+                {PERIODS.map((k) => {
+                  const x = v.periods[k];
+                  return <td key={k} className="n" title={x ? `KTC95% ${num(x.ci_lo, 2)}…${num(x.ci_hi, 2)}` : undefined}>
+                    {x ? <>{x.n} · {num(x.win)}% · <span className={cls(x.avg_r)}>{r(x.avg_r)}</span></> : "–"}</td>;
+                })}
+                <td style={{ whiteSpace: "normal" }} className="muted">{v.verdict ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 /** Sổ lệnh thử nghiệm: app tự mua lúc 14h10–14h29 khi đạt kịch bản mua đẹp, tự bán theo luật; so theo từng điều kiện. */
@@ -36,6 +78,7 @@ export default function PaperCard() {
     api<PaperReview>("/api/paper/review").then(setRv).catch(() => setRv(null));
   }, []);
   if (!d) return null;
+  const hasBt = d.variants.length > 0;
 
   return (
     <section className="card" style={{ display: "grid", gap: 12 }}>
@@ -54,20 +97,26 @@ export default function PaperCard() {
           <div style={{ marginTop: 8 }}><Md text={rv.report} /></div>
         </details>
       </div>}
-      {d.summary.n === 0 ? <p className="muted" style={{ margin: 0 }}>Chưa có lệnh thử nghiệm nào. Cần task “Wyckoff Intraday” chạy trong giờ giao dịch.</p> : <>
-        <div className="tbl">
-          <table>
-            <thead><tr><th>Nhóm</th><th>Lệnh</th><th>Đã đóng</th><th>Thắng</th><th>Cắt lỗ</th><th>R TB</th></tr></thead>
-            <tbody>
-              <tr><td><b>Tất cả</b></td><Cells s={d.summary} /></tr>
-              {d.groups.map((g) => g.rows.map((x, i) => (
-                <tr key={g.name + x.label}>
-                  <td>{i === 0 && <span className="muted">{g.name}: </span>}{x.label}</td><Cells s={x} />
-                </tr>
-              )))}
-            </tbody>
-          </table>
-        </div>
+      {d.summary.n === 0 && <p className="muted" style={{ margin: 0 }}>Chưa có lệnh thử nghiệm nào. Cần task “Wyckoff Intraday” chạy trong giờ giao dịch.</p>}
+      {(d.summary.n > 0 || hasBt) && <div className="tbl">
+        <table>
+          <thead><tr><th>Nhóm</th><th>Lệnh</th><th>Đã đóng</th><th>Thắng</th><th>Cắt lỗ</th><th>R TB</th>
+            <th title="Backtest 2019–2026 cùng luật mua đẹp: R TB của giai đoạn 2019–23 · 2024–26 (rê chuột xem số lệnh, % thắng)">
+              Lịch sử 19–23 · 24–26</th></tr></thead>
+          <tbody>
+            <tr><td><b>Tất cả</b></td><Cells s={d.summary} /></tr>
+            {d.groups.map((g) => g.rows.map((x, i) => (
+              <tr key={g.name + x.label}>
+                <td>{i === 0 && <span className="muted">{g.name}: </span>}{x.label}</td><Cells s={x} />
+              </tr>
+            )))}
+          </tbody>
+        </table>
+      </div>}
+      {hasBt ? <Variants d={d} /> : <p className="muted" style={{ margin: 0 }}>
+        Chưa có backtest cùng luật để so: chạy <code>python -m app.setup_bt</code> trong thư mục backend (khoảng 5 phút), hoặc
+        chờ buổi xem lại thứ 6.</p>}
+      {d.summary.n > 0 && <>
         <div className="tbl">
           <table>
             <thead><tr><th>Mã</th><th>Mua</th><th>Giá</th><th>Cắt lỗ</th><th>Đèn</th><th>KL</th><th>Lời/lỗ</th>

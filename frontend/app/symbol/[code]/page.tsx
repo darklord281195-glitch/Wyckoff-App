@@ -10,6 +10,7 @@ import ForeignCard from "@/components/ForeignCard";
 import FundamentalsCard from "@/components/FundamentalsCard";
 import SymbolSearch from "@/components/SymbolSearch";
 import PreBuyCheck from "@/components/PreBuyCheck";
+import TradesCard from "@/components/TradesCard";
 import WyckoffSchematic, { WYCKOFF_NOTES, DIST_NOTES } from "@/components/WyckoffSchematic";
 
 const STAGE_HINT: Record<string, string> = {
@@ -92,6 +93,7 @@ export default function SymbolPage({ params }: { params: Promise<{ code: string 
       </div>}
 
       {!at && u === "k" && a?.plan?.entry_lo != null && <PreBuyCheck sym={d.sym} />}
+      {!at && u === "k" && <TradesCard sym={d.sym} />}
 
       <section className="card"><WyckoffChart sym={d.sym} data={d.ohlcv} analysis={a} unit={u} stats={d.plan_stats}
         sel={at ? { from: start ?? at, to: at } : null} onRange={(f, t) => pick(t, f)} /></section>

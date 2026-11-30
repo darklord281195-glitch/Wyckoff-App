@@ -196,13 +196,23 @@ export const GROUP_LABEL: Record<string, string> = {
 };
 /** Cảnh báo trong phiên (/api/intraday): kind buy = app mua thử nghiệm lúc 14h10, stop/target/zone = cảnh báo giá. */
 export type IntradayAlert = { date: string; sym: string; kind: string; text: string | null; at: string | null };
-/** Thống kê một nhóm lệnh thử nghiệm; win/stop là % trên số lệnh đã đóng. */
-export type PaperStats = { n: number; closed: number; open: number; win: number | null; stop: number | null; avg_r: number | null };
+/** Backtest kịch bản mua đẹp (app.setup_bt) theo giai đoạn "2019–23" / "2024–26": số lệnh, % thắng, R TB, KTC95%. */
+export type BtCell = Record<string, { n: number; win: number; avg_r: number; ci_lo: number; ci_hi: number }>;
+/** Thống kê một nhóm lệnh thử nghiệm; win/stop là % trên số lệnh đã đóng; bt = cùng nhóm trong backtest cùng luật. */
+export type PaperStats = { n: number; closed: number; open: number; win: number | null; stop: number | null; avg_r: number | null;
+  bt?: BtCell };
+/** Một biến thể luật trong backtest cùng luật (bỏ / thêm điều kiện), verdict = so với Đủ luật ở cả hai giai đoạn. */
+export type PaperVariant = { variant: string; verdict: string | null; periods: BtCell };
 /** Một lệnh trong sổ thử nghiệm (/api/paper) kèm kết quả theo luật bán. */
 export type PaperItem = { id: number; d: string; at: string | null; sym: string; kind: string | null; entry_px: number; stop: number;
   targets: number[]; light: string | null; rr: number | null; vx: number | null; close_pos: number | null; why: string | null;
   status: string; R: number | null; exit_d: string | null; exit_why: string | null; hit_t1?: boolean; days: number;
   events: { d: string; kind: string; text: string }[] };
-export type Paper = { summary: PaperStats; groups: { name: string; rows: (PaperStats & { label: string })[] }[]; items: PaperItem[] };
+export type Paper = { summary: PaperStats; groups: { name: string; rows: (PaperStats & { label: string })[] }[]; items: PaperItem[];
+  variants: PaperVariant[]; bt_updated: string | null };
+/** Khớp lệnh hôm nay (/api/symbols/{mã}/trades, nguồn VPS): v = cp, side B/S = mua/bán chủ động, rỗng = ATO/ATC. */
+export type Trade = { t: string; p: number; chg: number; v: number; side: string };
+export type Trades = { at: string | null; n: number; total: number; buy: number; sell: number; buy_pct: number | null;
+  delta: number; big_buy: number; big_sell: number; items: Trade[] };
 /** Bản xem lại sổ thử nghiệm mới nhất (/api/paper/review): date = YYYYMMDD, summary = tóm tắt Telegram, report = markdown. */
 export type PaperReview = { date: string; summary: string | null; report: string } | null;

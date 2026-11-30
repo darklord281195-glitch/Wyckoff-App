@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from .db import connect
 from .config import LOG_DIR, MIN_LIQ_BIL
-from .core.data import get_ohlcv, fetch_remote, add_atc
+from .core.data import get_ohlcv, fetch_remote, add_atc, fetch_trades
 from .core.wyckoff import analyse, trim, ANALYSIS_DAYS
 from .core.market import traffic_light
 from .core.positions import simulate
@@ -355,6 +355,15 @@ def symbol(code: str, at: dt.date | None = None, start: dt.date | None = Query(N
 def health_get():
     """Sức khỏe hệ thống: từng mục (quét, dữ liệu, lỗi tải, nguồn dự phòng, task Windows, sao lưu...) và mức tệ nhất."""
     return health_mod.status(conn)
+
+
+@app.get("/api/symbols/{code}/trades")
+def symbol_trades(code: str):
+    """Khớp lệnh hôm nay (VPS): từng lệnh mới nhất trước, mua / bán chủ động, delta, lệnh lớn."""
+    try:
+        return fetch_trades(code)
+    except Exception as e:                       # nguồn không chính thức lỗi: báo rõ, không làm hỏng trang mã
+        raise HTTPException(502, f"Không lấy được khớp lệnh: {e}")
 
 
 @app.get("/api/symbols/{code}/check")

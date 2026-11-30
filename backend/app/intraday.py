@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .config import MIN_LIQ_BIL
 from .db import connect
 from .fmt import price as _p, num, pct
-from .core.data import fetch_remote, get_ohlcv
+from .core.data import fetch_remote, get_ohlcv, fetch_trades
 from .core.positions import simulate
 from .core.wyckoff import analyse, trim
 from .core.market import traffic_light
@@ -141,7 +141,25 @@ def verdict(items: list[dict], light: str | None, price: float, plan: dict | Non
     return "buy", "Nên vào bước 1 (mua 1/3)"
 
 
-def live_check(conn, sym: str, fetch=fetch_remote, now: dt.datetime | None = None) -> dict:
+TAPE_BUY_MIN = 40           # khớp lệnh: mua chủ động dưới 40% = bên bán đang chủ động
+TAPE_BIG_NET = -0.15        # lệnh lớn bán ròng quá 15% tổng KL khớp = đang bị xả
+
+
+def tape_item(s: dict | None) -> dict:
+    """Mục "Khớp lệnh không bị xả" cho bảng kiểm tra (chỉ bảng kiểm tra, không vào good_setup / sổ thử nghiệm):
+    chưa kiểm chứng bằng backtest vì nguồn khớp lệnh chỉ có hôm nay. s = data.summarize_trades(...) hoặc None (lỗi nguồn)."""
+    label = "Khớp lệnh không bị xả (chưa kiểm chứng)"
+    if not s or not s["n"] or s["buy_pct"] is None:
+        return dict(key="tape", label=label, ok=None, detail="chưa có dữ liệu khớp lệnh hôm nay" if s else
+                    "không lấy được khớp lệnh", why="", advisory=False)
+    net = (s["big_buy"] - s["big_sell"]) / s["total"] if s["total"] else 0
+    ok = s["buy_pct"] >= TAPE_BUY_MIN and net >= TAPE_BIG_NET
+    big = f"lệnh lớn mua {num(s['big_buy'] / 1e6, 2)} / bán {num(s['big_sell'] / 1e6, 2)} triệu cp"
+    return dict(key="tape", label=label, ok=ok, detail=f"mua chủ động {s['buy_pct']}% · {big}", advisory=False,
+                why=f"khớp lệnh nghiêng về bán (mua chủ động {s['buy_pct']}%, {big})")
+
+
+def live_check(conn, sym: str, fetch=fetch_remote, now: dt.datetime | None = None, trades=fetch_trades) -> dict:
     """Bảng kiểm tra trước khi mua cho một mã: nến hôm nay đang chạy (ngoài giờ: nến ngày gần nhất) của mã và VNINDEX,
     phân tích lại như auto_buy, rồi checklist + kết luận. Lỗi mạng -> RuntimeError."""
     now = now or dt.datetime.now(VN)
@@ -164,6 +182,12 @@ def live_check(conn, sym: str, fetch=fetch_remote, now: dt.datetime | None = Non
     t = now.time()
     live = bar["d"] == today and now.weekday() < 5 and dt.time(9, 0) <= t <= dt.time(14, 45)
     items = checklist(p, R, (a.get("range") or {}).get("res"), full_day=not live)   # phiên đã đóng: so KL cả ngày
+    if items[0]["ok"] and bar["d"] == today:      # khớp lệnh của nguồn chỉ có hôm nay
+        try:
+            tape = trades(sym)
+        except Exception:                         # nguồn không chính thức lỗi: bỏ qua mục này, không chặn kết luận
+            tape = None
+        items.append(tape_item(tape))
     code, text = verdict(items, light, bar["c"], p)
     note = ("Phiên đang chạy: KL so với TB20 chỉ chuẩn trong 14h10–14h29 (lúc đó đã khớp ~85–90% KL ngày)."
             if live and not AUTO[0] <= t <= AUTO[1] else

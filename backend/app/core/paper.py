@@ -21,6 +21,8 @@ GROUPS = (
     ("Lời/lỗ kế hoạch", lambda x: "2–3" if x["rr"] < 3 else "3–5" if x["rr"] < 5 else "≥ 5"),
     ("Vị trí giá trong phiên", lambda x: "nửa trên" if x["close_pos"] < 0.8 else "sát đỉnh (≥ 80%)"),
 )
+FULL = "Đủ luật"                        # biến thể luật hiện tại trong backtest kịch bản mua đẹp (app.setup_bt)
+BT_PERIODS = ("2019–23", "2024–26")     # hai giai đoạn kiểm chứng: luật chỉ đáng tin khi cùng chiều ở cả hai
 
 
 def record(conn, rows: list[dict]) -> int:
@@ -64,22 +66,44 @@ def _stats(xs):
                 avg_r=round(sum(x["R"] for x in closed) / n, 2) if n else None)
 
 
+def _bt(conn) -> tuple[dict, str | None]:
+    """Backtest kịch bản mua đẹp (app.setup_bt): {(biến thể, nhóm, nhãn): {giai đoạn: dòng}} theo thứ tự đã lưu + ngày chạy."""
+    out, upd = {}, None
+    for r in conn.execute("SELECT * FROM setup_bt ORDER BY rowid"):
+        out.setdefault((r["variant"], r["grp"], r["label"]), {})[r["period"]] = dict(r)
+        upd = r["updated"]
+    return out, upd
+
+
+def _cell(per: dict) -> dict:
+    """{giai đoạn: số lệnh, % thắng, R TB, KTC95%} của hai giai đoạn kiểm chứng."""
+    return {p: {k: per[p][k] for k in ("n", "win", "avg_r", "ci_lo", "ci_hi")} for p in BT_PERIODS if p in per}
+
+
 def score(conn) -> dict:
-    """Mọi lệnh thử nghiệm kèm kết quả + tổng hợp chung và theo từng nhóm điều kiện (để biết luật nào cần sửa)."""
+    """Mọi lệnh thử nghiệm kèm kết quả + tổng hợp chung và theo từng nhóm điều kiện (để biết luật nào cần sửa).
+    Mỗi dòng có `bt` = cùng nhóm trong backtest kịch bản mua đẹp (nhãn chỉ có ở backtest vẫn có dòng, sổ 0 lệnh);
+    `variants` = các biến thể luật của backtest đó (bỏ từng điều kiện...) kèm kết luận so với Đủ luật."""
     cache, items = {}, []
     for t in _trades(conn):
         bars = cache.setdefault(t["sym"], get_ohlcv(conn, t["sym"], 4000, refresh=False))
         items.append(dict({k: t[k] for k in ("id", "d", "at", "sym", "kind", "entry_px", "stop", "targets", "light",
                                               "rr", "vx", "close_pos", "why")}, **evaluate(t, bars)))
+    bt, updated = _bt(conn)
     groups = []
     for name, key in GROUPS:
         by = {}
         for x in items:
             by.setdefault(key(x), []).append(x)
-        groups.append(dict(name=name, rows=[dict(label=k, **_stats(v)) for k, v in sorted(by.items())]))
+        labels = sorted(set(by) | {lb for v, g, lb in bt if v == FULL and g == name})
+        groups.append(dict(name=name, rows=[dict(label=k, **_stats(by.get(k, [])), bt=_cell(bt.get((FULL, name, k), {})))
+                                            for k in labels]))
     for x in items:
         x["events"] = x["events"][-3:]
-    return dict(summary=_stats(items), groups=groups, items=items[::-1])
+    variants = [dict(variant=v, verdict=next((r["verdict"] for r in per.values() if r["verdict"]), None), periods=_cell(per))
+                for (v, g, _), per in bt.items() if g == "Tất cả"]
+    return dict(summary=dict(_stats(items), bt=_cell(bt.get((FULL, "Tất cả", "Tất cả"), {}))), groups=groups,
+                items=items[::-1], variants=variants, bt_updated=updated)
 
 
 def events_on(conn, d: str) -> list[str]:
@@ -103,10 +127,16 @@ def open_syms(conn) -> set[str]:
             in ("đang giữ", "chờ dữ liệu")}
 
 
+def _bt_text(bt: dict) -> str:
+    return " · lịch sử " + " / ".join(f"{p}: {c['n']} lệnh, thắng {c['win']:.0f}%, R TB {c['avg_r']:+.2f}"
+                                      for p, c in bt.items()) if bt else ""
+
+
 def report(conn) -> str:
     s = score(conn)
     fmt = lambda st: (f"{st['n']} lệnh, đã đóng {st['closed']}, thắng {st['win'] if st['win'] is not None else '–'}%, "
-                      f"cắt lỗ {st['stop'] if st['stop'] is not None else '–'}%, R TB {st['avg_r'] if st['avg_r'] is not None else '–'}")
+                      f"cắt lỗ {st['stop'] if st['stop'] is not None else '–'}%, R TB {st['avg_r'] if st['avg_r'] is not None else '–'}"
+                      + _bt_text(st.get("bt")))
     lines = ["Sổ lệnh thử nghiệm: " + fmt(s["summary"])]
     for g in s["groups"]:
         lines.append(f"\n{g['name']}:")
@@ -123,13 +153,23 @@ def review_data(conn, before: int = 20) -> str:
     và nến từ `before` phiên trước khi mua tới nay, để đọc lại vì sao lệnh thắng / thua."""
     today = dt.date.today()
     last_friday = today.weekday() == 4 and (today + dt.timedelta(days=7)).month != today.month
+    s = score(conn)
     out = [f"Hôm nay: {today:%d/%m/%Y} · thứ 6 cuối tháng: {'CÓ – làm mục 7 Tổng kết tháng' if last_friday else 'không'}\n",
-           report(conn), "\n\n# Backtest 2019–2026 để so (app.backtest): loại · số lệnh · % chạm T1 · % cắt lỗ · R TB"]
+           report(conn), "\n\n# Backtest kịch bản mua đẹp (app.setup_bt): CÙNG LUẬT với sổ, bằng chứng chính"]
+    if s["variants"]:
+        out.append(f"Chạy {s['bt_updated']}. Mua giá đóng cửa phiên đạt đủ điều kiện (KL cả ngày < TB20), bán theo luật, "
+                   "mọi màu đèn. Từng nhóm của sổ đã có dòng 'lịch sử' ở trên. Biến thể luật (bỏ / thêm điều kiện):")
+        out += [f"  {v['variant']}{_bt_text(v['periods'])}" + (f" · {v['verdict']}" if v["verdict"] else "")
+                for v in s["variants"]]
+    else:
+        out.append("  (chưa chạy: python -m app.setup_bt)")
+    out.append("\n# Backtest cũ (app.backtest: khớp lệnh giới hạn theo tín hiệu, KHÁC luật mua đẹp, chỉ tham khảo): "
+               "loại · số lệnh · % chạm T1 · % cắt lỗ · R TB")
     out += [f"  {r['plan']} · {r['n']} · {r['hit_t1']}% · {r['stop']}% · {r['avg_r']:+.2f}R"
             for r in conn.execute("SELECT plan, n, hit_t1, stop, avg_r FROM backtest_stats ORDER BY n DESC")]
     out.append("\n\n# Chi tiết từng lệnh (nến: ngày O H L C KL-triệu-cp)")
     trades = {t["id"]: t for t in _trades(conn)}
-    for x in score(conn)["items"]:
+    for x in s["items"]:
         t = trades[x["id"]]
         bars = get_ohlcv(conn, t["sym"], 4000, refresh=False)
         i = next((k for k, b in enumerate(bars) if b["d"] >= t["d"]), len(bars))
