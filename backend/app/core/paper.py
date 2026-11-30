@@ -53,8 +53,9 @@ def evaluate(t: dict, bars: list[dict]) -> dict:
         return dict(status="chờ dữ liệu", R=None, exit_d=None, exit_why=None, days=0, events=[])
     s = simulate(t["entry_px"], t["stop"], t["targets"], bars)
     gross = sum(e["frac"] * e["px"] for e in s["exits"]) + s["left"] * bars[-1]["c"]
-    return dict(status="đang giữ" if s["open"] else "đã đóng",
-                R=net_r(t["entry_px"], t["stop"], gross, t.get("slip") or SLIP_FIXED)[0],
+    r, ret = net_r(t["entry_px"], t["stop"], gross, t.get("slip") or SLIP_FIXED)
+    return dict(status="đang giữ" if s["open"] else "đã đóng", R=r,
+                ret=ret, last=bars[-1]["c"], last_d=bars[-1]["d"],   # lãi/lỗ % sau phí; giá đóng cửa phiên mới nhất
                 exit_d=None if s["open"] else s["exits"][-1]["d"], exit_why=None if s["open"] else s["exits"][-1]["why"],
                 hit_t1=s["hit"] > 0, days=len(bars) - 1, cur_stop=s["stop"], events=s["events"])
 

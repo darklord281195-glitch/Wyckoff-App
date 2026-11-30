@@ -120,7 +120,9 @@ export default function PaperCard() {
         <div className="tbl">
           <table>
             <thead><tr><th>Mã</th><th>Mua</th><th>Giá</th><th>Cắt lỗ</th><th>Đèn</th><th>KL</th><th>Lời/lỗ</th>
-              <th>Trạng thái</th><th>R</th><th>Việc gần nhất</th></tr></thead>
+              <th>Trạng thái</th><th title="Giá đóng cửa phiên mới nhất">Giá mới nhất</th>
+              <th title="Lãi/lỗ sau phí, thuế, trượt giá; lệnh đang giữ tính theo giá mới nhất">Lãi/lỗ %</th><th>R</th>
+              <th>Việc gần nhất</th></tr></thead>
             <tbody>
               {d.items.map((x) => {
                 const e = x.events[x.events.length - 1];
@@ -134,6 +136,9 @@ export default function PaperCard() {
                     <td className="n">{x.vx == null ? "–" : "x" + num(x.vx, 1)}</td>
                     <td className="n">{x.rr == null ? "–" : num(x.rr, 1)}</td>
                     <td>{x.status}{x.exit_why ? ` · ${x.exit_why}` : ""}{x.exit_d ? ` ${fullDate(x.exit_d)}` : ""}</td>
+                    <td className="n">{x.last == null ? "–" : price(x.last)}
+                      {x.last_d && <span className="muted" style={{ fontSize: 11.5 }}> {fullDate(x.last_d).slice(0, 5)}</span>}</td>
+                    <td className={`n ${cls(x.ret)}`}>{x.ret == null ? "–" : (x.ret > 0 ? "+" : "") + num(x.ret, 2) + "%"}</td>
                     <td className={`n ${cls(x.R)}`}>{r(x.R)}</td>
                     <td style={{ whiteSpace: "normal" }} className="muted">{e ? `${fullDate(e.d)}: ${e.text}` : ""}</td>
                   </tr>
