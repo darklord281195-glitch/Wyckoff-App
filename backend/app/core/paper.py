@@ -20,6 +20,8 @@ GROUPS = (
     ("KL đã khớp / TB20", lambda x: "< x0,5" if x["vx"] < 0.5 else "x0,5–0,7" if x["vx"] < 0.7 else "≥ x0,7"),
     ("Lời/lỗ kế hoạch", lambda x: "2–3" if x["rr"] < 3 else "3–5" if x["rr"] < 5 else "≥ 5"),
     ("Vị trí giá trong phiên", lambda x: "nửa trên" if x["close_pos"] < 0.8 else "sát đỉnh (≥ 80%)"),
+    # chỉ để đo (người dùng 30/11: chưa áp cổng sẵn sàng ≥ 60 vào luật mua, theo dõi sổ trước)
+    ("Điểm sẵn sàng", lambda x: "≥ 60" if (x.get("ready") or 0) >= 60 else "< 60"),
 )
 FULL = "Đủ luật"                        # biến thể luật hiện tại trong backtest kịch bản mua đẹp (app.setup_bt)
 BT_PERIODS = ("2019–23", "2024–26")     # hai giai đoạn kiểm chứng: luật chỉ đáng tin khi cùng chiều ở cả hai
@@ -88,7 +90,8 @@ def score(conn) -> dict:
     for t in _trades(conn):
         bars = cache.setdefault(t["sym"], get_ohlcv(conn, t["sym"], 4000, refresh=False))
         items.append(dict({k: t[k] for k in ("id", "d", "at", "sym", "kind", "entry_px", "stop", "targets", "light",
-                                              "rr", "vx", "close_pos", "why")}, **evaluate(t, bars)))
+                                              "rr", "vx", "close_pos", "why")}, **evaluate(t, bars),
+                          ready=(json.loads(t["plan"] or "{}").get("ready") or {}).get("score")))
     bt, updated = _bt(conn)
     groups = []
     for name, key in GROUPS:
