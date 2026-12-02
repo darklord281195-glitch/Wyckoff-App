@@ -45,6 +45,7 @@ export default function Home() {
   const [group, setGroup] = useState("all");
   const [sectorList, setSectorList] = useState<Record<string, string>>({});
   const [stage, setStage] = useState("all");
+  const [fg, setFg] = useState(false);            // chỉ mã cơ bản tốt
   const [bk, setBk] = useState("");                // lọc trạng thái MCDX: "" = tất cả, "has" = có đỏ, còn lại = nhãn
   const [minLiq, setMinLiq] = useState(10);
   const [q, setQ] = useState("");                 // tìm mã: lọc theo tiền tố, Enter mở trang mã
@@ -119,7 +120,7 @@ export default function Home() {
         : stage === "zone" ? !!r.in_zone : stage === "spring" ? r.test === "Spring"
         : stage === "test" ? r.test === "ST"
         : stage === "nearsc" ? r.sc != null && Math.abs(r.sc) <= 5 && !r.test : r.stage === stage)) && r.liq >= minLiq &&
-      (!bk || (bk === "has" ? (r.banker ?? 0) > 0 : r.banker_label === bk)));
+      (!bk || (bk === "has" ? (r.banker ?? 0) > 0 : r.banker_label === bk)) && (!fg || !!r.fund_good));
     const val = (r: Row): number | string =>
       sort.k === "sym" ? r.sym : sort.k === "sector" ? (secOf(r) || "￿") + r.sym : sort.k === "stage" ? STAGE_ORDER[r.stage] * 1000 - (r.rs20 ?? -99) : (r[sort.k] ?? -1e9);
     return v.sort((a, b) => {
@@ -127,7 +128,7 @@ export default function Home() {
       const c = x < y ? -1 : x > y ? 1 : 0;
       return sort.desc ? -c : c;
     });
-  }, [rows, group, stage, minLiq, sort, q, sectorList, bk]);
+  }, [rows, group, stage, minLiq, sort, q, sectorList, bk, fg]);
 
   const th = (k: SortKey, label: string, n = false) => (
     <th className={n ? "n" : undefined} title={TIPS[label] + "\n(Bấm để sắp xếp)"}
@@ -229,6 +230,11 @@ export default function Home() {
               <option value="">Mọi trạng thái Banker</option>
               <option value="has">🟥 Có tay to (đỏ &gt; 0) ({rows.filter((r) => (r.banker ?? 0) > 0).length})</option>
               {BANKER_STATES.map(([l, icon]) => <option key={l} value={l}>{icon} {l} ({rows.filter((r) => r.banker_label === l).length})</option>)}
+            </select>
+            <select id="fund" value={fg ? "good" : ""} onChange={(e) => setFg(!!e.target.value)} className="btn" style={{ width: 175 }}
+              title="Cơ bản tốt: có lãi, lãi 4 quý tăng ≥ 15% so với năm trước, ROE ≥ 15%, nợ vay ≤ 1,5 lần vốn chủ (ngưỡng Tốt của thẻ Cơ bản; không xét P/E). Chỉ để hiểu doanh nghiệp, không phải điều kiện mua.">
+              <option value="">Mọi cơ bản</option>
+              <option value="good">💎 Cơ bản tốt ({rows.filter((r) => r.fund_good).length})</option>
             </select>
             <label className="muted" style={{ whiteSpace: "nowrap" }}>GT ≥ <input id="minliq" type="number" value={minLiq} onChange={(e) => setMinLiq(+e.target.value)} style={{ width: 70 }} /> tỷ</label>
             <button className="btn" onClick={toggleFull} title={full ? "Thoát toàn màn hình (Esc)" : "Phóng to bảng toàn màn hình"}

@@ -218,3 +218,11 @@ def test_summarize_trades_vps():
     assert s["buy_pct"] == 97 and s["big_buy"] == 30000 and s["big_sell"] == 0
     assert s["at"] == "10:00:05" and s["items"][0]["t"] == "10:00:05" and s["items"][0]["v"] == 1000
     assert summarize_trades([])["buy_pct"] is None
+
+
+def test_fund_is_good():
+    from app.core.fundamentals import is_good
+    g = dict(np_ttm=100, np_growth=32.3, roe=22.9, debt_equity=None)
+    assert is_good(g) and not is_good(None) and not is_good({})
+    assert not is_good(dict(g, np_growth=10)) and not is_good(dict(g, roe=12))
+    assert not is_good(dict(g, debt_equity=2.0)) and not is_good(dict(g, np_ttm=-5))

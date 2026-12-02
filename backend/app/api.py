@@ -181,7 +181,8 @@ def scan_latest(group: str | None = None, date: str | None = None):
             continue
         info = lst.get(sym, {})
         p = r.get("plan") or {}
-        rows.append(dict(sym=sym, groups=gs, floor=info.get("floor"), name=info.get("name"),
+        fm = fund.metrics_at(fund.load(conn, sym), d) or {}
+        rows.append(dict(sym=sym, groups=gs, fund_good=fund.is_good(fm), np_growth=fm.get("np_growth"), roe=fm.get("roe"), floor=info.get("floor"), name=info.get("name"),
                          ready=(p.get("ready") or {}).get("score"), rr=p.get("rr"), plan_kind=p.get("kind"),
                          entry_lo=p.get("entry_lo"), entry_hi=p.get("entry_hi"), stop=p.get("stop"),
                          in_zone=p.get("in_zone"),

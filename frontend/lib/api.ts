@@ -27,6 +27,7 @@ export type Analysis = {
   schema?: { variant: string | null; phase: string | null; title: string; note: string };
 };
 export type Row = {
+  fund_good?: boolean; np_growth?: number | null; roe?: number | null;   // cơ bản tốt: có lãi, lãi tăng ≥ 15%, ROE ≥ 15%, nợ vay ≤ 1,5 lần VCSH
   sym: string; groups: string[]; floor: string | null; name: string | null; tag: string; stage: string; c: number; chg: number; liq: number;
   rs5: number | null; rs20: number | null; rs60: number | null; dist: number | null; extra: string;
   weak_drop: boolean; levels: Levels; pos52: number;

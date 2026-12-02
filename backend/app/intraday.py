@@ -24,6 +24,7 @@ from .core.plan import BUY_KINDS
 from .core.costs import slip_for
 from .core import mcdx
 from .core import paper
+from .core import fundwatch
 from .universe import INDEX, listing
 from . import notify, health
 
@@ -283,6 +284,35 @@ def auto_buy(conn, dry_run=False, log=print, fetch=fetch_remote, now=None):
     return lines
 
 
+def burst_alert(conn, dry_run=False, log=print, fetch=fetch_remote, now=None):
+    """14h10–14h29: mã cơ bản tốt (theo lần quét gần nhất) đang bùng nổ ngay hôm nay sau nền hẹp (fundwatch.burst,
+    KL đã khớp ≥ 2 × TB20). Báo Telegram 1 lần/ngày/mã. Chỉ là chú ý, không ghi sổ thử nghiệm."""
+    now = now or dt.datetime.now(VN)
+    today = now.date().isoformat()
+    last = conn.execute("SELECT max(date) FROM scan_results WHERE date<?", (today,)).fetchone()[0]
+    if not last:
+        return []
+    done = {r[0] for r in conn.execute("SELECT sym FROM intraday_alerts WHERE date=? AND kind='burst'", (today,))}
+    syms = {s: v for s, v in fundwatch.good_syms(conn, last).items() if s not in done}
+    lines = []
+    for s, b in _today_bars(list(syms), today, fetch).items():
+        x = fundwatch.burst(_with_today(conn, s, b), live=True)
+        if x:
+            lines.append(fundwatch.burst_line(s, x, syms[s]))
+    if not lines:
+        return []
+    msg = (f"💎 Cơ bản tốt bùng nổ hôm nay {now:%H:%M} (KL đã khớp, phiên chưa xong):\n" + "\n".join(lines)
+           + "\nNgày SOS mua đuổi rủi ro: nếu vào chỉ thăm dò ≤ 1/3, cắt lỗ dưới đỉnh nền; điểm mua đẹp là nhịp lùi KL thấp sau đó.")
+    log(msg)
+    if not dry_run:
+        conn.executemany("INSERT OR IGNORE INTO intraday_alerts(date, sym, kind, text, at) VALUES (?,?,?,?,?)",
+                         [(today, l.split()[1], "burst", l, f"{now:%H:%M}") for l in lines])
+        conn.commit()
+        if notify.enabled():
+            notify.send_text(msg)
+    return lines
+
+
 def run_once(conn, dry_run=False, log=print):
     today = dt.datetime.now(VN).date().isoformat()
     held = {}
@@ -349,13 +379,14 @@ def main():
             run_once(conn, a.dry_run) or print("Không có cảnh báo.")
         if a.auto or in_auto(dt.datetime.now(VN)):
             auto_buy(conn, a.dry_run) or print("Không có mã đạt kịch bản mua đẹp.")
+            burst_alert(conn, a.dry_run) or print("Không có mã cơ bản tốt bùng nổ.")
         return
     end = AUTO[1] if a.only_auto else SESSIONS[-1][1]
     while dt.datetime.now(VN).time() < end:
         now = dt.datetime.now(VN)
         if in_session(now):
             jobs = () if a.only_auto else (run_once,)
-            for job in jobs + ((auto_buy,) if in_auto(now) else ()):
+            for job in jobs + ((auto_buy, burst_alert) if in_auto(now) else ()):
                 started = now.isoformat(timespec="seconds")
                 try:
                     out = job(conn, a.dry_run)

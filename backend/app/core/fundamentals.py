@@ -140,3 +140,10 @@ def metrics_at(rows: list[dict], d: str | None = None) -> dict | None:
                 roe=round(np_ttm / eq_avg * 100, 1) if np_ttm is not None and eq_avg and eq_avg > 0 else None,
                 debt_equity=round(debt / eq_now, 2) if debt is not None and eq_now and eq_now > 0 else None,
                 revenue_ttm=round(ttm(last, "revenue"), 1) if ttm(last, "revenue") is not None else None)
+
+
+def is_good(m: dict | None) -> bool:
+    """Cơ bản tốt (bộ lọc Tổng quan), cùng ngưỡng "Tốt" của thẻ Cơ bản: có lãi, lãi 4 quý tăng ≥ 15%, ROE ≥ 15%,
+    nợ vay/VCSH ≤ 1,5 (ngân hàng/chứng khoán không có nợ vay theo mẫu thường: bỏ qua). Không xét P/E vì DB không lưu."""
+    return bool(m and (m.get("np_ttm") or 0) > 0 and (m.get("np_growth") or -1) >= 15 and (m.get("roe") or 0) >= 15
+                and (m.get("debt_equity") is None or m["debt_equity"] <= 1.5))

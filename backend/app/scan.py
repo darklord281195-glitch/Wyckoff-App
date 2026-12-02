@@ -22,6 +22,7 @@ from .core import risk as risk_mod
 from .core import sectors as sectors_mod
 from .core import fundamentals as fund
 from .core import paper
+from .core import fundwatch
 from .core import mcdx
 from .core import rank as rank_mod
 from .core import data as data_mod
@@ -185,6 +186,13 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
                 msg += "\n\n📒 Sổ thử nghiệm (tự bán theo luật):\n" + "\n".join("  " + x for x in ev)
         except Exception as e:
             log.warning("Không tính được sổ thử nghiệm: %s", e)
+    if not at:                    # mã cơ bản tốt đang nén nền / vừa bùng nổ (để không lỡ nhịp kiểu KLB)
+        try:
+            fw = fundwatch.evening(conn, scan_date, lambda s: get_ohlcv(conn, s, 500, refresh=False))
+            if fw:
+                msg += "\n\n" + "\n".join(fw)
+        except Exception as e:
+            log.warning("Không tính được danh sách cơ bản tốt: %s", e)
     if not at:                    # cảnh báo rủi ro danh mục (vốn, ngưỡng ở trang Danh mục)
         try:
             pr = risk_mod.portfolio_risk(risk_mod.open_positions(conn), risk_mod.get_settings(conn),
