@@ -46,16 +46,18 @@ def _trades(conn):
             for r in conn.execute("SELECT * FROM paper_trades ORDER BY d, sym")]
 
 
-def evaluate(t: dict, bars: list[dict]) -> dict:
-    """Kết quả một lệnh thử nghiệm theo luật bán. bars: OHLCV đã chốt từ phiên mua (bars[0] = phiên mua)."""
+def evaluate(t: dict, bars: list[dict], live: dict | None = None) -> dict:
+    """Kết quả một lệnh thử nghiệm theo luật bán. bars: OHLCV đã chốt từ phiên mua (bars[0] = phiên mua).
+    live: nến phiên đang chạy; chỉ dùng để tính lãi/lỗ phần còn giữ, không chạy luật bán (nến chưa chốt)."""
     bars = [b for b in bars if b["d"] >= t["d"]]
     if not bars or bars[0]["d"] != t["d"]:
         return dict(status="chờ dữ liệu", R=None, exit_d=None, exit_why=None, days=0, events=[])
     s = simulate(t["entry_px"], t["stop"], t["targets"], bars)
-    gross = sum(e["frac"] * e["px"] for e in s["exits"]) + s["left"] * bars[-1]["c"]
+    last = live if live and live["d"] > bars[-1]["d"] else bars[-1]
+    gross = sum(e["frac"] * e["px"] for e in s["exits"]) + s["left"] * last["c"]
     r, ret = net_r(t["entry_px"], t["stop"], gross, t.get("slip") or SLIP_FIXED)
     return dict(status="đang giữ" if s["open"] else "đã đóng", R=r,
-                ret=ret, last=bars[-1]["c"], last_d=bars[-1]["d"],   # lãi/lỗ % sau phí; giá đóng cửa phiên mới nhất
+                ret=ret, last=last["c"], last_d=last["d"], live=last is live,   # lãi/lỗ % sau phí; giá mới nhất
                 exit_d=None if s["open"] else s["exits"][-1]["d"], exit_why=None if s["open"] else s["exits"][-1]["why"],
                 hit_t1=s["hit"] > 0, days=len(bars) - 1, cur_stop=s["stop"], events=s["events"])
 
@@ -83,15 +85,16 @@ def _cell(per: dict) -> dict:
     return {p: {k: per[p][k] for k in ("n", "win", "avg_r", "ci_lo", "ci_hi")} for p in BT_PERIODS if p in per}
 
 
-def score(conn) -> dict:
+def score(conn, live: dict | None = None) -> dict:
     """Mọi lệnh thử nghiệm kèm kết quả + tổng hợp chung và theo từng nhóm điều kiện (để biết luật nào cần sửa).
     Mỗi dòng có `bt` = cùng nhóm trong backtest kịch bản mua đẹp (nhãn chỉ có ở backtest vẫn có dòng, sổ 0 lệnh);
-    `variants` = các biến thể luật của backtest đó (bỏ từng điều kiện...) kèm kết luận so với Đủ luật."""
+    `variants` = các biến thể luật của backtest đó (bỏ từng điều kiện...) kèm kết luận so với Đủ luật.
+    live: {mã: nến phiên đang chạy} để tính lãi/lỗ tạm tính trong phiên (nút Cập nhật)."""
     cache, items = {}, []
     for t in _trades(conn):
         bars = cache.setdefault(t["sym"], get_ohlcv(conn, t["sym"], 4000, refresh=False))
         items.append(dict({k: t[k] for k in ("id", "d", "at", "sym", "kind", "entry_px", "stop", "targets", "light",
-                                              "rr", "vx", "close_pos", "why")}, **evaluate(t, bars),
+                                              "rr", "vx", "close_pos", "why")}, **evaluate(t, bars, (live or {}).get(t["sym"])),
                           ready=(json.loads(t["plan"] or "{}").get("ready") or {}).get("score")))
     bt, updated = _bt(conn)
     groups = []

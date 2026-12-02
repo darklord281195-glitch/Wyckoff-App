@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { errText } from "./PreBuyCheck";
 import { api, fullDate, num, price, type BtCell, type Paper, type PaperReview, type PaperStats } from "@/lib/api";
 
 const r = (x: number | null | undefined) => (x == null ? "–" : (x > 0 ? "+" : "") + num(x, 2) + "R");
@@ -73,6 +74,13 @@ function Variants({ d }: { d: Paper }) {
 export default function PaperCard() {
   const [d, setD] = useState<Paper | null>(null);
   const [rv, setRv] = useState<PaperReview>(null);
+  const [busy, setBusy] = useState(false);
+  const [upd, setUpd] = useState("");
+  const refresh = () => {   // giá phiên đang chạy cho lệnh đang giữ (lãi/lỗ tạm tính)
+    setBusy(true); setUpd("");
+    api<Paper>("/api/paper?live=1").then((x) => { setD(x); setUpd(`cập nhật ${new Date().toTimeString().slice(0, 5)}`); })
+      .catch((e) => setUpd(errText(e))).finally(() => setBusy(false));
+  };
   useEffect(() => {
     api<Paper>("/api/paper").then(setD).catch(() => setD(null));
     api<PaperReview>("/api/paper/review").then(setRv).catch(() => setRv(null));
@@ -117,6 +125,10 @@ export default function PaperCard() {
         Chưa có backtest cùng luật để so: chạy <code>python -m app.setup_bt</code> trong thư mục backend (khoảng 5 phút), hoặc
         chờ buổi xem lại thứ 6.</p>}
       {d.summary.n > 0 && <>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <button className="btn" onClick={refresh} disabled={busy}>{busy ? "Đang cập nhật…" : "Cập nhật giá trong phiên"}</button>
+          <span className="muted" style={{ fontSize: 12.5 }}>{upd || "Lãi/lỗ tạm tính theo giá lúc bấm; luật bán vẫn chạy theo giá đóng cửa."}</span>
+        </div>
         <div className="tbl">
           <table>
             <thead><tr><th>Mã</th><th>Mua</th><th>Giá</th><th>Cắt lỗ</th><th>Đèn</th><th>KL</th><th>Lời/lỗ</th>
@@ -137,7 +149,7 @@ export default function PaperCard() {
                     <td className="n">{x.rr == null ? "–" : num(x.rr, 1)}</td>
                     <td>{x.status}{x.exit_why ? ` · ${x.exit_why}` : ""}{x.exit_d ? ` ${fullDate(x.exit_d)}` : ""}</td>
                     <td className="n">{x.last == null ? "–" : price(x.last)}
-                      {x.last_d && <span className="muted" style={{ fontSize: 11.5 }}> {fullDate(x.last_d).slice(0, 5)}</span>}</td>
+                      {x.last_d && <span className="muted" style={{ fontSize: 11.5 }}> {x.live ? "trong phiên" : fullDate(x.last_d).slice(0, 5)}</span>}</td>
                     <td className={`n ${cls(x.ret)}`}>{x.ret == null ? "–" : (x.ret > 0 ? "+" : "") + num(x.ret, 2) + "%"}</td>
                     <td className={`n ${cls(x.R)}`}>{r(x.R)}</td>
                     <td style={{ whiteSpace: "normal" }} className="muted">{e ? `${fullDate(e.d)}: ${e.text}` : ""}</td>

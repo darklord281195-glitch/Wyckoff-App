@@ -206,7 +206,7 @@ export type PaperVariant = { variant: string; verdict: string | null; periods: B
 /** Một lệnh trong sổ thử nghiệm (/api/paper) kèm kết quả theo luật bán. */
 export type PaperItem = { id: number; d: string; at: string | null; sym: string; kind: string | null; entry_px: number; stop: number;
   targets: number[]; light: string | null; rr: number | null; vx: number | null; close_pos: number | null; why: string | null;
-  status: string; R: number | null; ret?: number; last?: number; last_d?: string; exit_d: string | null; exit_why: string | null; hit_t1?: boolean; days: number;
+  status: string; R: number | null; ret?: number; last?: number; last_d?: string; live?: boolean; exit_d: string | null; exit_why: string | null; hit_t1?: boolean; days: number;
   events: { d: string; kind: string; text: string }[] };
 export type Paper = { summary: PaperStats; groups: { name: string; rows: (PaperStats & { label: string })[] }[]; items: PaperItem[];
   variants: PaperVariant[]; bt_updated: string | null };

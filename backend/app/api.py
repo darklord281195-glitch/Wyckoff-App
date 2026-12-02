@@ -505,9 +505,14 @@ def intraday(date: str | None = None):
 
 
 @app.get("/api/paper")
-def paper_get():
-    """Sổ lệnh thử nghiệm: từng lệnh app tự mua + kết quả theo luật bán, tổng hợp theo nhóm điều kiện."""
-    return paper_mod.score(conn)
+def paper_get(live: int = 0):
+    """Sổ lệnh thử nghiệm: từng lệnh app tự mua + kết quả theo luật bán, tổng hợp theo nhóm điều kiện.
+    live=1: tải giá phiên đang chạy cho các lệnh đang giữ (lãi/lỗ tạm tính, luật bán vẫn theo nến đã chốt)."""
+    bars = None
+    if live:
+        syms = sorted({x["sym"] for x in paper_mod.score(conn)["items"] if x["status"] == "đang giữ"})
+        bars = intraday_mod._today_bars(syms, dt.datetime.now(VN_TZ).date().isoformat(), fetch_remote)
+    return paper_mod.score(conn, bars)
 
 
 @app.get("/api/paper/review")

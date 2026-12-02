@@ -81,3 +81,13 @@ def test_save_then_paper_shows_backtest(tmp_path):
     light = next(g for g in s["groups"] if g["name"] == "Đèn lúc mua")
     assert [(r["label"], r["n"], r["bt"]["2024–26"]["avg_r"]) for r in light["rows"]] == [("xanh", 0, 0.5)]   # sổ chưa có lệnh vẫn có dòng
     assert "Bỏ: phiên quay đầu" in paper.review_data(conn)
+
+
+def test_evaluate_live_marks_open_trade_only():
+    from app.core.paper import evaluate
+    t = dict(d="2026-01-02", entry_px=10.0, stop=9.0, targets=[12.0, 14.0], slip=0)
+    bars = [dict(d="2026-01-02", o=10, h=10.2, l=9.9, c=10.0, v=1)]
+    base = evaluate(t, bars)
+    out = evaluate(t, bars, dict(d="2026-01-05", o=10, h=11, l=10, c=11.0, v=1))
+    assert out["live"] and out["last"] == 11.0 and out["status"] == "đang giữ" and out["ret"] > base["ret"]
+    assert evaluate(t, bars, dict(bars[0]))["live"] is False      # nến cùng ngày đã chốt: bỏ qua

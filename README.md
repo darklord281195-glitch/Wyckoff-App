@@ -154,6 +154,7 @@ Tin Telegram lúc 15:30 có mục "Sổ thử nghiệm" liệt kê các lệnh v
 **Phân tích:**
 - Trang **Kết quả** có thẻ "Sổ lệnh thử nghiệm". Thẻ thống kê % thắng, % cắt lỗ và R TB (đã trừ phí, thuế, trượt giá), chia theo loại kế hoạch, đèn, KL, lời/lỗ và vị trí giá.
   - Cột **Lịch sử 19–23 · 24–26**: R TB của cùng nhóm trong *backtest kịch bản mua đẹp* (xem phần Backtest), để so sổ với lịch sử. Nhóm sổ chưa có lệnh vẫn hiện số lịch sử.
+  - Nút **Cập nhật giá trong phiên**: tải giá đang khớp cho các lệnh đang giữ (`/api/paper?live=1`), cột Giá mới nhất ghi "trong phiên". Lãi/lỗ và R là tạm tính; luật bán (cắt lỗ, T1/T2) vẫn chỉ chạy theo nến đã đóng cửa.
   - Khối **Điều kiện nào giúp thắng?**: các biến thể bỏ / thêm từng điều kiện của backtest đó, kèm kết luận.
 - Xem trên terminal: `.venv\Scripts\python -m app.core.paper`.
 - **Xem lại hằng tuần (16:00 thứ 6):** `scripts\weekly-review.bat` chạy lại `app.rank_bt` và `app.setup_bt` (khoảng 5 phút), rồi chạy Claude Code ở chế độ chỉ đọc. Claude đọc sổ thử nghiệm (`app.core.paper --review`, có cả backtest cùng luật), luật mua và skill, rồi ghi `logs\review-YYYYMMDD.md` (lệnh thua và dấu hiệu bị bỏ qua, lệnh thắng, giả thuyết sửa luật) và gửi tóm tắt Telegram. Claude không tự sửa luật. Báo cáo tách 2 loại phát hiện:
