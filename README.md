@@ -108,7 +108,7 @@ Mỗi cảnh báo gửi tối đa 1 lần/ngày. Đây chỉ là **chú ý**: lu
 
 ### Kiểm tra trước khi mua (thẻ trên trang mã, dùng lúc 14h15–14h29, cả trên điện thoại)
 Thẻ đầu trang mã (khi kế hoạch có vùng mua và đang xem phiên mới nhất). App lấy nến hôm nay đang chạy của mã và VNINDEX, phân tích lại như lúc tự mua thử nghiệm, rồi hiện từng điều kiện của **kịch bản mua đẹp** với ✓ / ✗ / – (không áp dụng):
-- có điểm mua · giá trong vùng mua (vượt cận trên = không mua đuổi) · lời/lỗ ≥ 2 · giá ở nửa trên biên độ phiên · phiên quay đầu (LPS, Backup) · KL đã khớp < 0,85 lần TB20 (Phá trần: trên trần và KL ≥ 0,85 × 1,5 lần) · đủ 2 phiên lùi KL thấp nếu vừa có phiên bán mạnh.
+- có điểm mua · giá trong vùng mua (vượt cận trên = không mua đuổi) · lời/lỗ ≥ 2 · giá ở nửa trên biên độ phiên · phiên quay đầu (LPS, Backup) · giữ đáy nhịp lùi ≥ 2 phiên (LPS, Backup) · Spring/Test chỉ ở lần test thứ 2 (sau nhịp bật ≥ 5% có phiên KL ≥ TB20) · KL đã khớp < 0,85 lần TB20 (Phá trần: trên trần và KL ≥ 0,85 × 1,5 lần) · đủ 2 phiên lùi liên tiếp KL thấp nếu có phiên bán mạnh chưa cạn cung (trong 10 phiên, không tự hết hạn sau 3 phiên).
 - **Khớp lệnh không bị xả** (chỉ bảng kiểm tra, khi xem phiên hôm nay; `intraday.tape_item`): đọc thẻ *Khớp lệnh hôm nay*, chưa đạt khi mua chủ động < 40% **hoặc** lệnh lớn (≥ 500 triệu) bán ròng quá 15% tổng KL khớp → kết luận thành *Chờ*. **Chưa kiểm chứng** (nguồn khớp lệnh chỉ có hôm nay nên không backtest được), không vào `good_setup` / sổ thử nghiệm; nguồn lỗi thì mục này hiện "–" và không chặn kết luận.
 - **Kết luận**: Nên vào (bước 1 = 1/3) · Nên vào với ½ rủi ro (đèn vàng) · Đạt nhưng đèn đỏ: không mở lệnh mới · Chờ (lý do đầu tiên chưa đạt) · Không vào (không có điểm mua, lời/lỗ < 2, đã vượt cận trên).
 - **Khối lượng gợi ý** theo vốn, % rủi ro/lệnh (thẻ Rủi ro danh mục) × hệ số đèn, khoảng cắt lỗ, lô 100; bước 1 = 1/3; tổng rủi ro danh mục sau khi mua đủ so với ngưỡng.
@@ -134,7 +134,9 @@ Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo
 - Giá ở nửa trên biên độ phiên.
 - Riêng LPS và Backup: giá đóng cửa tăng so với hôm qua (phiên quay đầu).
 - KL đã khớp dưới 0,85 lần TB20. Riêng Phá trần: KL ≥ 0,85 × 1,5 lần TB20 và giá trên trần.
-- Nếu vừa có phiên bán mạnh: đã có ít nhất 2 phiên lùi với KL dưới TB20.
+- Nếu có phiên bán mạnh trong 10 phiên gần nhất: đã có 2 phiên lùi liên tiếp với KL dưới TB20.
+- LPS, Backup: đáy nhịp lùi (thấp nhất 10 phiên) đã giữ ít nhất 2 phiên.
+- Spring/Test: chỉ mua ở lần test thứ 2: đáy Spring/ST từ ≥ 3 phiên trước, sau đó đã bật ≥ 5% có phiên tăng KL ≥ TB20, nay lùi lại với đáy cao hơn.
 
 **Khi một mã đạt:**
 - Ghi vào bảng `paper_trades` ở giá lúc kiểm tra, kèm cắt lỗ, mục tiêu và toàn bộ kế hoạch lúc mua.
@@ -313,7 +315,7 @@ Kết quả 28/11/2026 với trượt giá tự tính (TB 0,33%/chiều): R TB t
 .venv\Scripts\python -m app.setup_bt --symbols TCH,DPG --from 2024-01-01   :: thử nhanh, không ghi bảng
 ```
 - Mỗi phiên, mọi mã GT TB20 ≥ `MIN_LIQ_BIL` được phân tích lại chỉ với dữ liệu tới phiên đó. Mã có kế hoạch mua, giá đóng cửa trong vùng mua và đạt các điều kiện của `intraday.checklist` theo **nến cả ngày** (KL cả ngày < 1 lần TB20, Phá trần ≥ 1,5 lần) thì mua ở **giá đóng cửa**, rồi bán theo luật (`positions.simulate`, có T+2). Mỗi mã một lệnh mỗi lúc. Mọi màu đèn đều mua, kết quả có nhóm theo đèn như sổ thử nghiệm.
-- **Biến thể** (`VARIANTS`): *Đủ luật* · bỏ từng điều kiện (giá nửa trên phiên, phiên quay đầu, điều kiện KL, 2 phiên lùi sau bán mạnh, lời/lỗ ≥ 2) · *Chỉ cần trong vùng mua* · *Thêm: MCDX có đỏ*. Cách đọc: bỏ một điều kiện mà R TB **kém hơn Đủ luật ở cả 2019–23 lẫn 2024–26** thì điều kiện đó có ích; tốt hơn ở cả hai thì đáng xem xét bỏ; ngược chiều giữa hai giai đoạn thì chưa rõ; giai đoạn dưới 30 lệnh là chưa đủ mẫu.
+- **Biến thể** (`VARIANTS`): *Đủ luật* · bỏ từng điều kiện (giá nửa trên phiên, phiên quay đầu, điều kiện KL, 2 phiên lùi sau bán mạnh, lời/lỗ ≥ 2) · *Chỉ cần trong vùng mua* · *Thêm: MCDX có đỏ* · *Thêm: sẵn sàng ≥ 60* (± đã giảm ≥ 20%) · *Bỏ: giữ đáy LPS 2 phiên* · *Thêm: 2 phiên lùi TRƯỚC hôm mua* · *Thêm: không có chuỗi ≥ 3 đỉnh hạ* · *Thêm: Spring/Test chỉ khi đã vượt đỉnh hạ* · *Thêm: không mua Spring/Test* (± cổng sẵn sàng) · *Thêm: Spring/Test chỉ khi sẵn sàng ≥ 60* · *Bỏ: Spring/Test chỉ ở lần test thứ 2*. Cách đọc: bỏ một điều kiện mà R TB **kém hơn Đủ luật ở cả 2019–23 lẫn 2024–26** thì điều kiện đó có ích; tốt hơn ở cả hai thì đáng xem xét bỏ; ngược chiều giữa hai giai đoạn thì chưa rõ; giai đoạn dưới 30 lệnh là chưa đủ mẫu.
 - Kết quả: bảng `setup_bt` (thẻ Sổ lệnh thử nghiệm trên trang **Kết quả**: cột *Lịch sử 19–23 · 24–26* và khối *Điều kiện nào giúp thắng?*), chi tiết từng lệnh `logs\setup-bt-YYYYMMDD.csv` (cột `variant`). Task thứ 6 chạy lại mỗi tuần.
 - Giới hạn: mua giá đóng cửa, còn sổ thử nghiệm mua giá lúc 14h10–14h25 (ATC có thể khác); chỉ mã đang niêm yết; giá đã điều chỉnh; giả định khớp đủ khối lượng.
 

@@ -47,6 +47,9 @@ def test_candidates_on_fixtures():
             p, b = c["plan"], R[c["i"]]
             assert p["kind"] in BUY_KINDS and p["entry_lo"] <= b["c"] <= p["entry_hi"], s
             assert not c["bad"] & {"plan", "zone"} and c["vx"] > 0 and 0 <= c["close_pos"] <= 1, s
+            st = p["kind"] == "Spring/Test"
+            assert c["not_st"] == (not st) and (c["st_ok"] or st) and (c["sell_prior"] or p.get("selloff")), s
+            assert c["few_lh"] or not c["st_ok"] or not st, s        # Spring/Test qua st_ok thì không còn đỉnh hạ
         n += len(cs)
     assert n > 0
 
@@ -91,3 +94,13 @@ def test_evaluate_live_marks_open_trade_only():
     out = evaluate(t, bars, dict(d="2026-01-05", o=10, h=11, l=10, c=11.0, v=1))
     assert out["live"] and out["last"] == 11.0 and out["status"] == "đang giữ" and out["ret"] > base["ret"]
     assert evaluate(t, bars, dict(bars[0]))["live"] is False      # nến cùng ngày đã chốt: bỏ qua
+
+
+def test_test2_second_test_after_bounce():
+    from app import intraday as it
+    b = lambda l, h, c, v: dict(d="2026-01-01", o=c, h=h, l=l, c=c, v=v)
+    flat = [b(10.2, 10.5, 10.3, 1.0)] * 8
+    W = flat + [b(9.8, 10.1, 10.0, 1.2), b(10.0, 10.6, 10.55, 1.5), b(10.4, 10.7, 10.6, 0.8), b(10.1, 10.3, 10.2, 0.6)]
+    assert it.test2(W, 1.0)[0]                                  # đáy Spring 9,8, bật 10,7 có KL, hôm nay lùi đáy 10,1
+    assert not it.test2(W, 2.0)[0]                              # nhịp bật không có phiên KL ≥ TB20
+    assert not it.test2(W[:-3] + [b(9.7, 10.0, 9.9, 0.5)], 1.0)[0]   # hôm nay thủng đáy: chưa phải lần 2

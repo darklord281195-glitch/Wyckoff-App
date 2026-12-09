@@ -35,7 +35,10 @@ from . import health
 
 # (tên, điều kiện được bỏ qua, điều kiện bắt buộc thêm); key theo intraday.checklist, riêng các điều kiện thêm:
 # mcdx = MCDX có đỏ (banker > 0) · ready = điểm sẵn sàng ≥ READY_BUY · scan = như cổng tín hiệu mua của bộ quét
-# (signals.build: có pha, đợt giảm trước ≥ 20%, điểm sẵn sàng ≥ READY_BUY), bảng kiểm tra chưa có hai điều kiện này
+# (signals.build: có pha, đợt giảm trước ≥ 20%, điểm sẵn sàng ≥ READY_BUY), bảng kiểm tra chưa có hai điều kiện này ·
+# sell_prior = sau phiên bán mạnh đã có 2 phiên lùi KL < TB20 TRƯỚC hôm mua (hiện tính cả hôm mua) · few_lh = < 3 đỉnh hạ
+# · st_ok = Spring/Test chỉ khi chuỗi đỉnh hạ đã bị phá · not_st = không phải Spring/Test · st_ready = Spring/Test chỉ khi
+# điểm sẵn sàng ≥ READY_BUY
 VARIANTS = (
     (FULL, (), ()),
     ("Bỏ: giá nửa trên phiên", ("upper",), ()),
@@ -47,6 +50,14 @@ VARIANTS = (
     ("Thêm: MCDX có đỏ", (), ("mcdx",)),
     ("Thêm: sẵn sàng ≥ 60", (), ("ready",)),
     ("Thêm: sẵn sàng ≥ 60 + đã giảm ≥ 20%", (), ("scan",)),
+    ("Bỏ: giữ đáy LPS 2 phiên", ("hold",), ()),
+    ("Thêm: 2 phiên lùi TRƯỚC hôm mua (sau bán mạnh)", (), ("sell_prior",)),
+    ("Thêm: không có chuỗi ≥ 3 đỉnh hạ", (), ("few_lh",)),
+    ("Thêm: Spring/Test chỉ khi đã vượt đỉnh hạ", (), ("st_ok",)),
+    ("Thêm: không mua Spring/Test", (), ("not_st",)),
+    ("Thêm: không Spring/Test + sẵn sàng ≥ 60 + giảm ≥ 20%", (), ("not_st", "scan")),
+    ("Thêm: Spring/Test chỉ khi sẵn sàng ≥ 60", (), ("st_ready",)),
+    ("Bỏ: Spring/Test chỉ ở lần test thứ 2", ("test2",), ()),
 )
 
 
@@ -76,8 +87,13 @@ def candidates(R, IDX, start="0000", end="9999", floor=None) -> list[dict]:
         v20 = sum(x["v"] for x in R[i - 20:i]) / 20
         rng = b["h"] - b["l"]
         ready = (p.get("ready") or {}).get("score", 0) >= READY_BUY
+        after = [x for x in W[:-1] if p.get("selloff") and x["d"] > p["selloff"]]
+        lh = sum(e["k"] == "Đỉnh hạ" for e in a.get("events", []))
+        st = p["kind"] == "Spring/Test"
         out.append(dict(i=i, plan=p, bad=bad, mcdx=MC["banker"][i] > 0 if MC["banker"][i] is not None else None,
                         ready=ready, scan=ready and not a.get("weak_drop") and a.get("tag") not in (None, "mới tạo đáy"),
+                        sell_prior=not p.get("selloff") or (len(after) >= 2 and all(x["v"] < v20 for x in after[-2:])),
+                        few_lh=lh < 3, st_ok=not st or lh == 0, not_st=not st, st_ready=not st or ready,
                         vx=round(b["v"] / v20, 2) if v20 else 9.0,
                         close_pos=round((b["c"] - b["l"]) / rng, 2) if rng > 0 else 1.0))
     return out

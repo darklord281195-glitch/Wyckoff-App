@@ -37,6 +37,7 @@ def test_mcdx_advisory_does_not_block():
     import datetime as dt
     R = [dict(d=(dt.date(2026, 1, 1) + dt.timedelta(days=i)).isoformat(), o=10, h=10.1, l=9.9, c=10.0 - i * 0.01, v=1.0)
          for i in range(80)]                                        # giảm dần: banker 0%
+    R[-3]["l"] = 9.1                                                # đáy nhịp lùi đã giữ đủ 2 phiên
     R.append(dict(d="2026-12-01", o=9.2, h=9.3, l=9.15, c=9.29, v=0.5))
     plan = dict(kind="LPS", entry_lo=9.1, entry_hi=9.4, stop=8.8, rr=3.0, targets=[dict(k="T1", price=10.5)], selloff=None)
     items = it.checklist(plan, R)

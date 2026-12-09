@@ -14,6 +14,7 @@ PLAN = dict(kind="LPS", entry_lo=9.9, entry_hi=10.3, stop=9.5, rr=3.0, targets=[
 def bars(n=25, today=None):
     R = [dict(d=(dt.date(2026, 1, 1) + dt.timedelta(days=i)).isoformat(), o=10, h=10.1, l=9.9, c=10.0, v=1.0)
          for i in range(n)]
+    R[-3]["l"] = 9.8                              # đáy nhịp lùi 3 phiên trước hôm nay: LPS đã giữ đáy đủ 2 phiên
     return R + [dict(dict(d=TODAY, o=10.0, h=10.25, l=9.9, c=10.2, v=0.5), **(today or {}))]
 
 
@@ -23,7 +24,10 @@ def test_good_setup_rules():
     assert "ngoài vùng" in ok(c=10.4, h=10.45)[1]                          # đã vượt cận trên: không mua đuổi
     assert "nửa dưới" in ok(c=10.0, h=10.3)[1]
     assert "quay đầu" in ok(c=9.98, h=10.0)[1]                             # LPS cần đóng cửa tăng
-    assert ok(plan=dict(kind="Spring/Test"), c=9.98, h=10.0)[0]           # phiên Test không cần tăng giá
+    assert "lần test thứ 2" in ok(plan=dict(kind="Spring/Test"), c=9.98, h=10.0)[1]   # Spring/Test chỉ mua lần test thứ 2
+    st = bars(today=dict(c=9.98, h=10.0))                                 # đáy 9,8 (3 phiên trước) → bật 10,6 có KL → lùi
+    st[-2].update(h=10.6, c=10.5, v=1.2)
+    assert it.good_setup(dict(PLAN, kind="Spring/Test"), st)[0]           # phiên Test không cần tăng giá
     assert "KL" in ok(v=0.9)[1]
     assert "lời/lỗ" in ok(plan=dict(rr=1.8))[1]
     assert not ok(plan=dict(kind="Không vào"))[0]
@@ -96,6 +100,16 @@ def test_checklist_is_the_rule_source_of_good_setup():
     assert [x["key"] for x in bad if x["ok"] is False] == ["upper", "turn"]
     assert it.good_setup(PLAN, weak)[1] == bad[3]["why"]                      # lý do = mục sai đầu tiên
     assert next(x for x in it.checklist(dict(PLAN, kind="Spring/Test"), R) if x["key"] == "turn")["ok"] is None
+    hold = lambda R, kind="LPS": next(x for x in it.checklist(dict(PLAN, kind=kind), R) if x["key"] == "hold")
+    assert hold(R)["ok"] and "giữ 3 phiên" in hold(R)["detail"]
+    assert hold(bars(today=dict(l=9.7)))["ok"] is False                     # hôm nay tạo đáy mới: giữ 0 phiên
+    y = bars(); y[-2]["l"] = 9.7
+    assert hold(y)["ok"] is False and "mới giữ đáy 1 phiên" in hold(y)["why"]   # đáy hôm qua, mua hôm nay
+    assert hold(R, "Spring/Test")["ok"] is None
+    t2 = lambda R: next(x for x in it.checklist(dict(PLAN, kind="Spring/Test"), R) if x["key"] == "test2")
+    assert t2(R)["ok"] is False and "chưa có phiên tăng" in t2(R)["detail"]
+    assert t2(bars(today=dict(l=9.7)))["ok"] is False and "lần test đầu" in t2(bars(today=dict(l=9.7)))["detail"]
+    assert next(x for x in it.checklist(PLAN, R) if x["key"] == "test2")["ok"] is None
     none = it.checklist(dict(PLAN, kind="Không vào"), R)
     assert len(none) == 1 and none[0]["ok"] is False
 

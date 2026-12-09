@@ -22,6 +22,7 @@ Bạn đang xem lại **Sổ lệnh thử nghiệm** hằng tuần của wyckoff
    - Mỗi lỗi ghi: lệnh nào, luật skill nói gì, `good_setup` hoặc `plan.py` đang làm khác ở đâu (tên hàm, điều kiện), cách sửa cụ thể.
    - Đánh dấu **"sửa ngay"**. Đây là app làm sai so với luật đã thống nhất, không phải đổi luật.
 5. **Giả thuyết đổi luật** (cần thống kê):
+   - **Luật đã đổi 05/12/2026** (người dùng duyệt sau báo cáo 04/12): LPS/Backup giữ đáy ≥ 2 phiên; phiên bán mạnh không tự hết hạn (chặn tới khi có 2 phiên KL < TB20 liên tiếp, trong 10 phiên); Spring/Test chỉ mua ở lần test thứ 2. Lệnh trước 05/12 mua theo luật cũ: khi so sánh, tách lệnh trước / từ 07/12.
    - **Giả thuyết đang theo dõi (từ 30/11/2026):** thêm cổng "điểm sẵn sàng ≥ 60 + đợt giảm trước ≥ 20%" (như tín hiệu quét). Backtest cùng luật: tốt hơn Đủ luật khoảng +0,18R ở cả hai giai đoạn nhưng 2024–26 vẫn âm. Người dùng chọn **chưa áp**, chờ sổ: mỗi tuần so nhóm "Điểm sẵn sàng < 60 / ≥ 60" trong sổ, ghi tiến độ mẫu; khi nhóm < 60 thua rõ (cắt lỗ nhiều, R TB thấp hơn) và đủ mẫu thì đề xuất áp.
    - Mỗi giả thuyết ghi: luật hiện tại, đề xuất cụ thể (ngưỡng số), bằng chứng là số lệnh ủng hộ và phản bác.
    - **Bằng chứng chính là backtest cùng luật** (mục "# Backtest kịch bản mua đẹp" trong `review-data.txt`):

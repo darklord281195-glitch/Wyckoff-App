@@ -9,6 +9,7 @@ from ..fmt import price, num, day, pct
 
 REVERSAL = 3          # P&F 3 ô đảo chiều (chuẩn Wyckoff)
 TIME_STOP = 20        # số phiên chờ tối đa sau khi vào mà giá chưa chạm T1
+SELLOFF_LOOK = 10     # phiên bán mạnh còn chặn mua tới 10 phiên, trừ khi đã có 2 phiên lùi KL thấp liên tiếp
 LPS_HOLD = 2          # số phiên giá phải giữ trên đáy LPS thì LPS mới coi là xác nhận
 TRAIL = 10            # sau T1: dời cắt lỗ lên đáy thấp nhất 10 phiên gần nhất
 # loại kế hoạch có các bước mua (kịch bản mua đẹp); loại khác ("Không vào", "Chờ (Pha B)", "Đang tăng") không mua
@@ -186,7 +187,8 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
         # Spring trong 15 phiên được ưu tiên hơn ST (nhãn trên bảng tổng quan và bộ lọc Spring / ST)
         plan["test_kind"] = "Spring" if any(e["k"] == "Spring" for e in recent_test) else "ST"
         plan.update(kind="Spring/Test", entry_lo=min(sup, t["price"]) * 1.005, entry_hi=max(sup, t["price"]) * 1.04,
-                    trigger="Vào tỷ trọng nhỏ (≤1/3) sau phiên test đáy KL thấp và đóng cửa trên đáy SC.",
+                    trigger="Vào tỷ trọng nhỏ (≤1/3) ở lần test thứ 2: sau Spring/ST giá đã bật ≥ 5% có phiên KL ≥ TB20, "
+                            "rồi lùi lại với KL thấp, đáy cao hơn đáy Spring/ST, đóng cửa trên đáy SC.",
                     stop=min(t["price"], sup) * 0.98,
                     stop_reason="Thủng đáy Spring/Test: không phải tích lũy, giá giảm tiếp")
         bar = next((x for x in R if x["d"] == t["d"]), None)
@@ -288,15 +290,17 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
     return plan
 
 
-def selloff(R, look: int = 3) -> str | None:
-    """Phiên bán mạnh trong `look` phiên gần nhất: giảm ≥ 3%, KL ≥ 1,2 lần TB20 và đóng cửa ở 1/3 dưới của biên độ.
-    Trả về ngày của phiên gần nhất như vậy, hoặc None."""
+def selloff(R, look: int = SELLOFF_LOOK) -> str | None:
+    """Phiên bán mạnh chưa cạn cung: trong `look` phiên gần nhất có phiên giảm ≥ 3%, KL ≥ 1,2 lần TB20 và đóng cửa ở 1/3
+    dưới của biên độ, mà trước phiên cuối chưa có 2 phiên liên tiếp KL < TB20 (TB20 tại ngày bán mạnh).
+    Trả về ngày của phiên bán mạnh gần nhất như vậy, hoặc None (không có / đã cạn cung)."""
     for i in range(len(R) - 1, max(21, len(R) - look) - 1, -1):
         x, p = R[i], R[i - 1]
         rng = x["h"] - x["l"]
         v20 = _mean([y["v"] for y in R[i - 20:i]])
         if rng > 0 and x["c"] <= p["c"] * 0.97 and x["v"] >= 1.2 * v20 and (x["c"] - x["l"]) / rng <= 1 / 3:
-            return x["d"]
+            low = [y["v"] < v20 for y in R[i + 1:-1]]
+            return None if any(a and b for a, b in zip(low, low[1:])) else x["d"]
     return None
 
 
@@ -334,7 +338,8 @@ def _scenario(plan: dict, R, res: float):
         cancel = f"Đóng cửa trở lại dưới {price(res)} trong 3 phiên sau khi vượt (phá vỡ giả).\nĐóng cửa dưới {stop}."
     else:
         plan["trigger"] += f" KL thấp nghĩa là dưới {lo_v} triệu cp (TB20)."
-        first = "phiên Test đóng cửa nửa trên, KL thấp" if kind == "Spring/Test" else "phiên quay đầu (đóng cửa tăng ở nửa trên phiên, KL nhích lên)"
+        first = ("lần test thứ 2: sau nhịp bật ≥ 5% có phiên KL ≥ TB20, giá lùi lại, đáy cao hơn đáy Spring/ST, đóng cửa nửa trên, KL thấp"
+                 if kind == "Spring/Test" else "phiên quay đầu (đóng cửa tăng ở nửa trên phiên, KL nhích lên)")
         # LPS/Backup đã ở trên trần cũ: mốc xác nhận là đỉnh 20 phiên gần nhất (đỉnh nhịp SOS)
         top = res if kind == "Spring/Test" else max(x["h"] for x in R[-20:])
         steps = [f"Mua 1/3 trong vùng {zone} ở {first}.",

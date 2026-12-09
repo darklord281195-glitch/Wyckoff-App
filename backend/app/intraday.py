@@ -20,7 +20,7 @@ from .core.data import fetch_remote, get_ohlcv, fetch_trades
 from .core.positions import simulate
 from .core.wyckoff import analyse, trim
 from .core.market import traffic_light
-from .core.plan import BUY_KINDS
+from .core.plan import BUY_KINDS, LPS_HOLD
 from .core.costs import slip_for
 from .core import mcdx
 from .core import paper
@@ -48,6 +48,23 @@ def check(bar, stop=None, target=None, plan=None):
     if lo and hi and bar["l"] <= hi and bar["h"] >= lo:
         out.append(("zone", f"vào vùng mua {_p(lo)}–{_p(hi)} ({plan.get('kind')})"))
     return out
+
+
+def test2(R, v20, look=15, bounce=0.05) -> tuple[bool, str]:
+    """Lần test thứ 2 sau Spring/ST (người dùng chọn 05/12/2026, backtest: Spring/Test lần đầu −0,27R / −0,53R, lần 2
+    −0,03R / −0,44R): đáy thấp nhất `look` phiên nằm ≥ 3 phiên trước hôm nay, sau đáy đó giá đã bật ≥ 5% với ít nhất
+    một phiên tăng có KL ≥ TB20 (cầu vào), và hôm nay là nhịp lùi về, đáy vẫn cao hơn đáy Spring/ST. Trả (đạt, chi tiết)."""
+    w = R[-look:]
+    k = min(range(len(w)), key=lambda i: w[i]["l"])
+    low, ld = w[k]["l"], f"{w[k]['d'][8:]}/{w[k]['d'][5:7]}"
+    if k > len(w) - 4:
+        return False, f"đáy {_p(low)} ngày {ld} mới {len(w) - 1 - k} phiên trước: đây vẫn là lần test đầu"
+    mid = w[k + 1:-1]
+    top = max(x["h"] for x in mid)
+    up_v = any(x["c"] > y["c"] and x["v"] >= v20 for y, x in zip(w[k:-1], mid))
+    txt = (f"đáy {_p(low)} ngày {ld} · bật lên {_p(top)} (+{num((top / low - 1) * 100, 1)}%) · "
+           f"{'có' if up_v else 'chưa có'} phiên tăng KL ≥ TB20")
+    return top >= low * (1 + bounce) and up_v, txt
 
 
 def checklist(plan: dict | None, R: list[dict], res: float | None = None, full_day: bool = False) -> list[dict]:
@@ -94,15 +111,32 @@ def checklist(plan: dict | None, R: list[dict], res: float | None = None, full_d
     else:
         add("vol", f"KL {now_txt} < x{num(lim, 2)} TB20 (cung cạn)", vx < lim, vol,
             f"KL x{num(vx, 2)} đã cao (cần dưới x{num(lim, 2)} {now_txt})")
-    if p.get("selloff"):          # sau phiên bán mạnh: cần ≥ 2 phiên lùi KL < TB20, tính cả hôm nay
+    if p.get("selloff"):          # sau phiên bán mạnh: cần 2 phiên lùi liên tiếp KL < TB20 (2 phiên cuối, tính cả hôm nay)
         after = [x for x in R if x["d"] > p["selloff"]]
-        ok = len(after) >= 2 and not any(x["v"] >= v20 for x in after)
+        ok = len(after) >= 2 and all(x["v"] < v20 for x in after[-2:])
         sd = f"{p['selloff'][8:]}/{p['selloff'][5:7]}"
         add("selloff", "Đủ 2 phiên lùi KL thấp sau phiên bán mạnh", ok,
             f"bán mạnh {sd} · sau đó {len(after)} phiên, {sum(x['v'] < v20 for x in after)} phiên KL dưới TB20",
             f"vừa bán mạnh {sd}, chưa đủ 2 phiên lùi KL thấp")
     else:
-        add("selloff", "Không vừa có phiên bán mạnh", None, "3 phiên gần nhất không có phiên bán mạnh")
+        add("selloff", "Không vừa có phiên bán mạnh", None, "không có phiên bán mạnh chưa cạn cung")
+    if p["kind"] in TURN:         # luật skill Pha D: nhịp lùi giữ đáy ≥ LPS_HOLD phiên rồi mới mua ở phiên quay đầu
+        # shortcut: đáy nhịp lùi = đáy thấp nhất 10 phiên gần nhất (ước lượng); cần chính xác thì truyền lps_age từ analyse
+        w = R[-10:]
+        low = min(x["l"] for x in w)
+        k = max(i for i, x in enumerate(w) if x["l"] == low)
+        age = len(w) - 1 - k
+        add("hold", f"Giữ đáy nhịp lùi ≥ {LPS_HOLD} phiên", age >= LPS_HOLD,
+            f"đáy {_p(low)} ngày {w[k]['d'][8:]}/{w[k]['d'][5:7]}, đã giữ {age} phiên",
+            f"mới giữ đáy {age} phiên, cần ≥ {LPS_HOLD}")
+    else:
+        add("hold", "Giữ đáy nhịp lùi", None, f"không cần với {p['kind']}")
+    if p["kind"] == "Spring/Test":
+        ok2, txt = test2(R, v20)
+        add("test2", "Lần test thứ 2 (sau nhịp bật ≥ 5% có KL ≥ TB20)", ok2, txt,
+            "chưa phải lần test thứ 2: chờ giá bật lên có KL rồi lùi lại, đáy cao hơn đáy Spring/ST")
+    else:
+        add("test2", "Lần test thứ 2", None, f"không cần với {p['kind']}")
     # MCDX chỉ tham khảo (advisory: không chặn kết luận, không tính vào good_setup): backtest cho thấy mua khi banker 0%
     # kém nhất ở cả 2019–23 và 2024–26, nhưng lọc thêm trong các lệnh luật đã giữ thì chưa ổn định
     m = mcdx.last([x["c"] for x in R])

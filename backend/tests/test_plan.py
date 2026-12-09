@@ -70,6 +70,13 @@ def test_selloff_detected_and_delays_lps():
     p = analyse(R2, IDX)["plan"]
     if p and p.get("steps"):
         assert p["selloff"] == "2099-01-02" and "bán mạnh" in p["steps"][0]
+    # không tự hết hạn sau 3 phiên: KL lùi vẫn ≥ TB20 thì vẫn chặn; có 2 phiên liên tiếp KL thấp (trước phiên cuối) thì thôi
+    nxt = lambda d, v: dict(d=d, o=x["c"], h=x["c"], l=x["c"] * 0.99, c=x["c"] * 0.995, v=v20 * v)
+    hi = R2 + [nxt(f"2099-01-{k:02d}", 1.1) for k in range(3, 9)]
+    assert selloff(hi) == "2099-01-02"
+    lo = R2 + [nxt("2099-01-03", 0.6), nxt("2099-01-04", 0.6), nxt("2099-01-05", 1.1)]
+    assert selloff(lo) is None
+    assert selloff(R2 + [nxt("2099-01-03", 0.6), nxt("2099-01-04", 0.6)]) == "2099-01-02"   # phiên cuối để checklist xét
 
 
 def test_failed_breakout_switches_to_new_lps():
