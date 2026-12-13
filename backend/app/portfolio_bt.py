@@ -21,6 +21,7 @@ from .core.positions import SETTLE
 
 START_CAPITAL = 100.0                  # triệu đồng (chỉ để hiển thị; mọi chỉ số tính theo tỷ lệ)
 SWITCH_COST = 0.0025                   # chi phí mỗi lần mua/bán chỉ số (đổi theo đèn, tái cân bằng, rút/nộp tiền)
+LIQ_CAP = 0.05                         # mỗi lệnh mua tối đa 5% giá trị giao dịch TB20 của mã (mã mỏng không mua đủ được)
 CORE_WEIGHTS = (0.5, 0.7, 0.8)         # lõi–vệ tinh: tỷ trọng phần chỉ số
 NAMES = dict(app="Wyckoff app", vni="Mua-giữ VNINDEX", light="Chỉ theo đèn",
              app_idle="App + tiền nhàn rỗi vào chỉ số",
@@ -29,12 +30,14 @@ NAMES = dict(app="Wyckoff app", vni="Mua-giữ VNINDEX", light="Chỉ theo đèn
 VARIANTS = ["app_idle"] + [f"cs_{c}_{round(w * 100)}" for c in ("vni", "light") for w in CORE_WEIGHTS]
 
 
-def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=None):
+def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=None, capital=None):
     """Đường vốn của danh mục theo lệnh backtest.
     trades: dict có sym, entry_d, exit_d, entry, stop, ret (%), ready, kind, light.
     dates: các ngày giao dịch (tăng dần); closes: {mã: {ngày: giá đóng cửa}}.
     idle=(idx_c, light): tiền mặt nhàn rỗi giữ VNINDEX khi đèn phiên trước không đỏ; tốn SWITCH_COST khi đổi theo đèn,
     khi rút tiền từ chỉ số để vào lệnh và khi nộp tiền bán lệnh vào lại chỉ số.
+    capital: vốn ban đầu (triệu đồng, trang Danh mục) để giới hạn mỗi lệnh ≤ LIQ_CAP × GT TB20 của mã (t["liq"], tỷ đồng);
+    None = không giới hạn. Lệnh bị giới hạn được đánh dấu t["capped"] = True.
     Trả (equity theo ngày, % vốn đang đầu tư theo ngày, danh sách lệnh đã vào)."""
     by_entry = defaultdict(list)
     for t in trades:
@@ -85,6 +88,10 @@ def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=
             if risk <= 0 or heat + risk > eq * max_heat / 100 + 1e-12:     # +ε: 6 × 1% đúng bằng ngưỡng vẫn được
                 continue
             alloc = min(risk / ((t["entry"] - t["stop"]) / t["entry"]), cash / (1 + cost))
+            if capital and t.get("liq"):        # 1,0 = vốn ban đầu: đổi GT TB20 (tỷ) sang cùng đơn vị
+                cap = t["liq"] * 1000 * LIQ_CAP / capital
+                t["capped"] = alloc > cap
+                alloc = min(alloc, cap)
             if alloc < eq * 0.01:                               # quá nhỏ (hết tiền mặt): bỏ
                 continue
             cash -= alloc * (1 + cost)
@@ -167,16 +174,20 @@ def metrics(dates, eq, inv=None):
 PERIODS = (("2019–23", "0000", "2023-12-31"), ("2024–26", "2024-01-01", "9999"), ("Toàn kỳ", "0000", "9999"))
 
 
-def run(conn, trades, idx, light, risk_pct=1.0, max_pos=6, max_heat=6.0, log=print):
-    """Chạy cả ba đường, tính chỉ số theo giai đoạn, lưu backtest_runs; trả dict kết quả."""
+def run(conn, trades, idx, light, risk_pct=1.0, max_pos=6, max_heat=6.0, log=print, capital=None):
+    """Chạy cả ba đường, tính chỉ số theo giai đoạn, lưu backtest_runs; trả dict kết quả.
+    capital: vốn (triệu đồng) để giới hạn thanh khoản; mặc định lấy vốn ở trang Danh mục."""
     from .core.data import get_ohlcv
+    from .core.risk import get_settings
+    capital = capital or get_settings(conn)["capital"]
     start = min(t["entry_d"] for t in trades)
     dates = [r["d"] for r in idx if r["d"] >= start]
     idx_c = {r["d"]: r["c"] for r in idx}
     closes = {s: {r["d"]: r["c"] for r in get_ohlcv(conn, s, 10000, refresh=False) if r["d"] >= start}
               for s in {t["sym"] for t in trades}}
-    app_eq, app_inv, taken = simulate(trades, dates, closes, risk_pct, max_pos, max_heat)
-    idle_eq, idle_inv, _ = simulate(trades, dates, closes, risk_pct, max_pos, max_heat, idle=(idx_c, light))
+    app_eq, app_inv, taken = simulate(trades, dates, closes, risk_pct, max_pos, max_heat, capital=capital)
+    capped = sum(1 for t in taken if t.get("capped"))
+    idle_eq, idle_inv, _ = simulate(trades, dates, closes, risk_pct, max_pos, max_heat, idle=(idx_c, light), capital=capital)
     vni_eq = [idx_c[d] / idx_c[dates[0]] for d in dates]
     lt_eq, lt_inv = light_strategy(dates, idx_c, light)
     curves = dict(app=(app_eq, app_inv), vni=(vni_eq, None), light=(lt_eq, lt_inv), app_idle=(idle_eq, idle_inv))
@@ -197,7 +208,8 @@ def run(conn, trades, idx, light, risk_pct=1.0, max_pos=6, max_heat=6.0, log=pri
     slips = [t["slip"] for t in taken if t.get("slip") is not None]
     out = dict(params=dict(risk_pct=risk_pct, max_pos=max_pos, max_heat=max_heat, start=dates[0], end=dates[-1],
                            trades_total=len(trades), trades_taken=len(taken), names=NAMES, ranking=ranking, best=best,
-                           slip=round(sum(slips) / len(slips), 2) if slips else None, switch_cost=SWITCH_COST * 100),
+                           slip=round(sum(slips) / len(slips), 2) if slips else None, switch_cost=SWITCH_COST * 100,
+                           capital=capital, liq_cap=LIQ_CAP * 100, capped=capped),
                metrics=res,
                curves=[dict(d=dates[i], **{k: round(e[i] * START_CAPITAL, 2) for k, (e, _) in curves.items()})
                        for i in weekly])
@@ -211,6 +223,8 @@ def print_report(out):
     p = out["params"]
     print(f"\nBacktest danh mục {p['start']} → {p['end']}: rủi ro {p['risk_pct']}%/lệnh, tối đa {p['max_pos']} lệnh, "
           f"tổng rủi ro ≤ {p['max_heat']}%; vào {p['trades_taken']}/{p['trades_total']} lệnh (còn lại: bị ẩn theo đèn, hết chỗ, hết tiền).")
+    if p.get("liq_cap") is not None:
+        print(f"Vốn {p['capital']:g} triệu, mỗi lệnh ≤ {p['liq_cap']:g}% GT TB20 của mã: {p['capped']} lệnh bị giới hạn khối lượng.")
     keys = ["app", "vni", "light"] + VARIANTS
     for pname, m in out["metrics"].items():
         print(f"\n{pname:<10}{'':<34}{'tổng %':>8}{'năm %':>8}{'sụt max %':>11}{'Sharpe':>8}{'có vị thế %':>13}")

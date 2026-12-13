@@ -106,7 +106,7 @@ def run_symbol(sym, R, IDX, start="0000", end="9999", orders=None, slip=None, ti
         trades.append(dict(sym=sym, kind=x["kind"], plan=p["kind"], sig_d=D[i], entry_d=D[f], entry=round(px, 3),
                            stop=p["stop"], t1=targets[0] if targets else None, ready=p["ready"]["score"], rr=p.get("rr"), lh=len(r.get("lh") or []),
                            exit_d=D[e], why="đang giữ" if s["open"] else s["exits"][-1]["why"], hit=s["hit"],
-                           days=e - f, R=r_net, ret=ret, open=s["open"], slip=round(sl * 100, 3),
+                           days=e - f, R=r_net, ret=ret, open=s["open"], slip=round(sl * 100, 3), liq=round(_liq(R, f), 2),
                            R_fixed=net_r(px, p["stop"], gross, SLIP_FIXED)[0],
                            t1_days=bisect.bisect_left(D, t1_exit) - f if t1_exit else None,
                            banker=round(MC["banker"][i] / mcdx.TOP * 100, 1) if MC["banker"][i] is not None else None,

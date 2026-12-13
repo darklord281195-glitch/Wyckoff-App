@@ -131,7 +131,8 @@ export default function PaperCard() {
         </div>
         <div className="tbl">
           <table>
-            <thead><tr><th>Mã</th><th>Mua</th><th>Giá</th><th>Cắt lỗ</th><th>Đèn</th><th>KL</th><th>Lời/lỗ</th>
+            <thead><tr><th>Mã</th><th>Mua</th><th>Giá</th>
+              <th title="Giá đóng cửa (sau ATC) phiên mua, lệch % so với giá mua lúc 14h10. Rê chuột: R nếu mua ở giá đóng cửa">Đóng cửa</th><th>Cắt lỗ</th><th>Đèn</th><th>KL</th><th>Lời/lỗ</th>
               <th>Trạng thái</th><th title="Giá đóng cửa phiên mới nhất">Giá mới nhất</th>
               <th title="Lãi/lỗ sau phí, thuế, trượt giá; lệnh đang giữ tính theo giá mới nhất">Lãi/lỗ %</th><th>R</th>
               <th>Việc gần nhất</th></tr></thead>
@@ -143,6 +144,9 @@ export default function PaperCard() {
                     <td><Link href={`/symbol/${x.sym}`}><b>{x.sym}</b></Link> <span className="muted" style={{ fontSize: 11.5 }}>{x.kind ?? ""}</span></td>
                     <td className="n">{fullDate(x.d)} <span className="muted">{x.at}</span></td>
                     <td className="n">{price(x.entry_px)}</td>
+                    <td className="n" title={x.R_close != null ? `Nếu mua ở giá đóng cửa: ${r(x.R_close)}` : undefined}>
+                      {x.atc == null ? "–" : price(x.atc)}{x.atc_gap != null && x.atc_gap !== 0 &&
+                        <span className={cls(x.atc_gap)} style={{ fontSize: 11.5 }}> {x.atc_gap > 0 ? "+" : ""}{num(x.atc_gap, 1)}%</span>}</td>
                     <td className="n down">{price(x.stop)}</td>
                     <td>{LIGHT[x.light ?? ""] ?? "?"}</td>
                     <td className="n">{x.vx == null ? "–" : "x" + num(x.vx, 1)}</td>

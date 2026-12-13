@@ -138,6 +138,22 @@ def checklist(plan: dict | None, R: list[dict], res: float | None = None, full_d
             "chưa phải lần test thứ 2: chờ giá bật lên có KL rồi lùi lại, đáy cao hơn đáy Spring/ST")
     else:
         add("test2", "Lần test thứ 2", None, f"không cần với {p['kind']}")
+    # hai mục sau chỉ tham khảo (advisory): luật skill nhưng backtest 13/12/2026 không cải thiện (KL nhích lên +0,01 / −0,01R)
+    # hoặc kém hơn (lùi ≤ 50%: −0,03 / −0,09R, bỏ gần nửa số lệnh); người dùng chọn giữ để xem, không chặn tự mua
+    if p["kind"] in TURN:         # luật skill: phiên quay đầu có KL nhích lên (lúc 14h10 mới khớp ~85% KL ngày)
+        k = 1.0 if full_day else VOL_SO_FAR
+        add("turnvol", "Phiên quay đầu có KL nhích lên so với hôm qua (tham khảo)", b["v"] >= y["v"] * k,
+            f"KL {num(b['v'], 2)} / hôm qua {num(y['v'], 2)} triệu cp" + ("" if full_day else f" (cần ≥ x{num(k, 2)})"),
+            "KL chưa nhích lên so với hôm qua", advisory=True)
+    else:
+        add("turnvol", "KL nhích lên", None, f"không cần với {p['kind']}")
+    leg = p.get("sos_leg")
+    if p["kind"] == "LPS" and leg:
+        add("retrace", "Nhịp lùi ≤ 50% nhịp SOS (tham khảo)", leg["retrace"] <= 0.5,
+            f"nhịp SOS {_p(leg['base'])} → {_p(leg['top'])}, đã lùi {round(leg['retrace'] * 100)}%",
+            f"lùi {round(leg['retrace'] * 100)}% nhịp SOS (quá 50%): cầu yếu, LPS kém tin cậy", advisory=True)
+    else:
+        add("retrace", "Nhịp lùi ≤ 50% nhịp SOS", None, "không áp dụng" if p["kind"] == "LPS" else f"không cần với {p['kind']}")
     # MCDX chỉ tham khảo (advisory: không chặn kết luận, không tính vào good_setup): backtest cho thấy mua khi banker 0%
     # kém nhất ở cả 2019–23 và 2024–26, nhưng lọc thêm trong các lệnh luật đã giữ thì chưa ổn định
     m = mcdx.last([x["c"] for x in R])
@@ -251,7 +267,16 @@ def _with_today(conn, sym, bar, days=500):
     return [x for x in get_ohlcv(conn, sym, days, refresh=False) if x["d"] < bar["d"]] + [bar]
 
 
-def auto_buy(conn, dry_run=False, log=print, fetch=fetch_remote, now=None):
+def _tape(sym, trades):
+    """Tóm tắt khớp lệnh lúc mua để lưu vào sổ (không có danh sách lệnh); nguồn lỗi thì None, không chặn việc mua."""
+    try:
+        x = trades(sym)
+    except Exception:
+        return None
+    return {k: x.get(k) for k in ("at", "n", "total", "buy", "sell", "buy_pct", "delta", "big_buy", "big_sell")} if x else None
+
+
+def auto_buy(conn, dry_run=False, log=print, fetch=fetch_remote, now=None, trades=fetch_trades):
     """Quét mọi mã đủ thanh khoản với nến hôm nay; mã đạt good_setup thì ghi vào sổ lệnh thử nghiệm (core/paper)
     ở giá lúc kiểm tra và báo. Không đụng Danh mục thật. Trả các dòng đã báo."""
     now = now or dt.datetime.now(VN)
@@ -302,7 +327,7 @@ def auto_buy(conn, dry_run=False, log=print, fetch=fetch_remote, now=None):
                          targets=[t["price"] for t in p.get("targets", [])], light=light, rr=p["rr"],
                          vx=round(b["v"] / v20, 2) if v20 else None,
                          close_pos=round((b["c"] - b["l"]) / rng, 2) if rng > 0 else 1.0, why=why, plan=p,
-                         slip=slip_for(b["c"], liq.get(sym), (lst.get(sym) or {}).get("floor"))))
+                         slip=slip_for(b["c"], liq.get(sym), (lst.get(sym) or {}).get("floor")), tape=_tape(sym, trades)))
         lines.append(f"📒 {sym} {_p(b['c'])} · {why} · vùng {_p(p['entry_lo'])}–{_p(p['entry_hi'])} · "
                      f"cắt lỗ {_p(p['stop'])} ({pct((p['stop'] / b['c'] - 1) * 100)})"
                      + (f" · T1 {_p(p['targets'][0]['price'])}" if p.get("targets") else "")

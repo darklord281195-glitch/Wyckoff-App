@@ -99,7 +99,8 @@ export type BuyCheck = { sym: string; at: string; d: string; live: boolean; pric
 export type PfRank = { k: string; worst: number; both: boolean; mdd_better: boolean };
 export type PortfolioRun = { created: string;
   params: { risk_pct: number; max_pos: number; max_heat: number; start: string; end: string; trades_total: number; trades_taken: number;
-    names?: Record<string, string>; ranking?: PfRank[]; best?: string | null; slip?: number | null; switch_cost?: number };
+    names?: Record<string, string>; ranking?: PfRank[]; best?: string | null; slip?: number | null; switch_cost?: number;
+    capital?: number; liq_cap?: number; capped?: number };   // giới hạn mỗi lệnh ≤ liq_cap% GT TB20 của mã
   metrics: Record<string, Record<string, PfMetric>>;          // giai đoạn -> chiến lược (app, vni, light, app_idle, cs_vni_70…)
   curves: Record<string, string | number>[] };                 // { d, app, vni, light, … } theo tuần
 /** Chấm điểm tín hiệu đã báo (/api/forward). */
@@ -223,7 +224,7 @@ export type PaperVariant = { variant: string; verdict: string | null; periods: B
 /** Một lệnh trong sổ thử nghiệm (/api/paper) kèm kết quả theo luật bán. */
 export type PaperItem = { id: number; d: string; at: string | null; sym: string; kind: string | null; entry_px: number; stop: number;
   targets: number[]; light: string | null; rr: number | null; vx: number | null; close_pos: number | null; why: string | null;
-  status: string; R: number | null; ret?: number; last?: number; last_d?: string; live?: boolean; exit_d: string | null; exit_why: string | null; hit_t1?: boolean; days: number;
+  status: string; R: number | null; ret?: number; last?: number; last_d?: string; live?: boolean; atc?: number; atc_gap?: number; R_close?: number | null; exit_d: string | null; exit_why: string | null; hit_t1?: boolean; days: number;
   events: { d: string; kind: string; text: string }[] };
 export type Paper = { summary: PaperStats; groups: { name: string; rows: (PaperStats & { label: string })[] }[]; items: PaperItem[];
   variants: PaperVariant[]; bt_updated: string | null };

@@ -159,6 +159,12 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
                             "ưu tiên phiên rút chân/đóng cửa nửa trên.",
                     stop=min(lv.get("invalid", res * 0.94), lv.get("support", res)) * 0.99,
                     stop_reason="Dưới đáy LPS / trần cũ −6%: LPS thất bại, cấu trúc Pha D hỏng")
+        sos, pk, lps = ix.get("sos"), ix.get("pk"), ix.get("lps")
+        if sos is not None and pk is not None and lps is not None:
+            # nhịp SOS = từ đáy thấp nhất 20 phiên trước SOS lên đỉnh sau SOS; luật skill: LPS lùi ≤ ~50% nhịp đó
+            base, top = min(x["l"] for x in R[max(0, sos - 20):sos + 1]), R[pk]["h"]
+            if top > base:
+                plan["sos_leg"] = dict(base=base, top=top, retrace=round((top - R[lps]["l"]) / (top - base), 2))
     elif tag == "D-SOS":
         plan.update(kind="Backup", entry_lo=res, entry_hi=res * 1.03,
                     trigger="Không mua đuổi. Chờ giá lùi về test trần cũ với KL thấp rồi giữ được.",

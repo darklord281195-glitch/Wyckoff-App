@@ -22,27 +22,31 @@ GROUPS = (
     ("Vị trí giá trong phiên", lambda x: "nửa trên" if x["close_pos"] < 0.8 else "sát đỉnh (≥ 80%)"),
     # chỉ để đo (người dùng 30/11: chưa áp cổng sẵn sàng ≥ 60 vào luật mua, theo dõi sổ trước)
     ("Điểm sẵn sàng", lambda x: "≥ 60" if (x.get("ready") or 0) >= 60 else "< 60"),
+    # khớp lệnh lúc mua (VPS, chỉ có từ 12/2026, backtest không có): để kiểm chứng mục "khớp lệnh không bị xả"
+    ("Khớp lệnh lúc mua", lambda x: "chưa có" if not (x.get("tape") or {}).get("total") else
+     "mua chủ động < 40%" if x["tape"]["buy_pct"] < 40 else "40–55%" if x["tape"]["buy_pct"] < 55 else "≥ 55%"),
 )
 FULL = "Đủ luật"                        # biến thể luật hiện tại trong backtest kịch bản mua đẹp (app.setup_bt)
 BT_PERIODS = ("2019–23", "2024–26")     # hai giai đoạn kiểm chứng: luật chỉ đáng tin khi cùng chiều ở cả hai
 
 
 def record(conn, rows: list[dict]) -> int:
-    """rows: dict(d, at, sym, kind, entry_px, stop, targets=[...], light, rr, vx, close_pos, why, plan, slip).
+    """rows: dict(d, at, sym, kind, entry_px, stop, targets=[...], light, rr, vx, close_pos, why, plan, slip, tape).
     slip: trượt giá mỗi chiều lúc mua (costs.slip_for), thiếu thì dùng mức cố định cũ. Trùng (ngày, mã) bỏ qua."""
     n = 0
     for r in rows:
         n += conn.execute(
-            "INSERT OR IGNORE INTO paper_trades(d,at,sym,kind,entry_px,stop,targets,light,rr,vx,close_pos,why,plan,slip) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO paper_trades(d,at,sym,kind,entry_px,stop,targets,light,rr,vx,close_pos,why,plan,slip,tape) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (r["d"], r["at"], r["sym"], r["kind"], r["entry_px"], r["stop"], json.dumps(r["targets"]), r["light"],
-             r["rr"], r["vx"], r["close_pos"], r["why"], json.dumps(r["plan"], ensure_ascii=False), r.get("slip"))).rowcount
+             r["rr"], r["vx"], r["close_pos"], r["why"], json.dumps(r["plan"], ensure_ascii=False), r.get("slip"),
+             json.dumps(r["tape"]) if r.get("tape") else None)).rowcount
     conn.commit()
     return n
 
 
 def _trades(conn):
-    return [dict(r, targets=json.loads(r["targets"] or "[]"))
+    return [dict(r, targets=json.loads(r["targets"] or "[]"), tape=json.loads(r["tape"]) if r["tape"] else None)
             for r in conn.execute("SELECT * FROM paper_trades ORDER BY d, sym")]
 
 
@@ -56,8 +60,14 @@ def evaluate(t: dict, bars: list[dict], live: dict | None = None) -> dict:
     last = live if live and live["d"] > bars[-1]["d"] else bars[-1]
     gross = sum(e["frac"] * e["px"] for e in s["exits"]) + s["left"] * last["c"]
     r, ret = net_r(t["entry_px"], t["stop"], gross, t.get("slip") or SLIP_FIXED)
+    # ATC: giá đóng cửa phiên mua khác giá lúc 14h10; R nếu mua ở giá đóng cửa (như backtest) để thấy chênh lệch
+    c0 = bars[0]["c"]
+    s0 = simulate(c0, t["stop"], t["targets"], bars) if c0 > t["stop"] else None
+    r0 = net_r(c0, t["stop"], sum(e["frac"] * e["px"] for e in s0["exits"]) + s0["left"] * last["c"],
+               t.get("slip") or SLIP_FIXED)[0] if s0 else None
     return dict(status="đang giữ" if s["open"] else "đã đóng", R=r,
                 ret=ret, last=last["c"], last_d=last["d"], live=last is live,   # lãi/lỗ % sau phí; giá mới nhất
+                atc=c0, atc_gap=round((c0 / t["entry_px"] - 1) * 100, 2), R_close=r0,
                 exit_d=None if s["open"] else s["exits"][-1]["d"], exit_why=None if s["open"] else s["exits"][-1]["why"],
                 hit_t1=s["hit"] > 0, days=len(bars) - 1, cur_stop=s["stop"], events=s["events"])
 
@@ -94,7 +104,7 @@ def score(conn, live: dict | None = None) -> dict:
     for t in _trades(conn):
         bars = cache.setdefault(t["sym"], get_ohlcv(conn, t["sym"], 4000, refresh=False))
         items.append(dict({k: t[k] for k in ("id", "d", "at", "sym", "kind", "entry_px", "stop", "targets", "light",
-                                              "rr", "vx", "close_pos", "why")}, **evaluate(t, bars, (live or {}).get(t["sym"])),
+                                              "rr", "vx", "close_pos", "why", "tape")}, **evaluate(t, bars, (live or {}).get(t["sym"])),
                           ready=(json.loads(t["plan"] or "{}").get("ready") or {}).get("score")))
     bt, updated = _bt(conn)
     groups = []
@@ -185,6 +195,12 @@ def review_data(conn, before: int = 20) -> str:
                    + (f" · {x['exit_why']} {x['exit_d']}" if x["exit_why"] else "") + (f" · {x['R']:+.2f}R" if x["R"] is not None else ""))
         out.append(f"cắt lỗ {t['stop']:g} · mục tiêu {t['targets']} · đèn {t['light']} · lời/lỗ {t['rr']} · KL x{t['vx']} · "
                    f"vị trí giá {t['close_pos']} · {t['why']}")
+        if x.get("atc") is not None:
+            out.append(f"đóng cửa phiên mua {x['atc']:g} (lệch {x['atc_gap']:+.2f}% so với giá mua) · R nếu mua giá đóng cửa: "
+                       + (f"{x['R_close']:+.2f}" if x.get("R_close") is not None else "–"))
+        tp = t.get("tape") or {}
+        out.append("khớp lệnh lúc mua: " + (f"mua chủ động {tp['buy_pct']}% · lệnh lớn mua {tp['big_buy'] / 1e6:.2f} / bán "
+                                           f"{tp['big_sell'] / 1e6:.2f} triệu cp" if tp.get("total") else "chưa có"))
         out.append("kế hoạch: " + " | ".join(str(plan.get(k)) for k in ("trigger", "selloff", "ready") if plan.get(k)))
         out.append("sự kiện luật bán: " + "; ".join(f"{e['d']} {e['text']}" for e in x["events"]) if x["events"] else "sự kiện luật bán: –")
         out += [f"  {b['d']} {b['o']:g} {b['h']:g} {b['l']:g} {b['c']:g} {b['v']:.2f}" + (" ← mua" if b["d"] == t["d"] else "")

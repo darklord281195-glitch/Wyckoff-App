@@ -15,6 +15,7 @@ def bars(n=25, today=None):
     R = [dict(d=(dt.date(2026, 1, 1) + dt.timedelta(days=i)).isoformat(), o=10, h=10.1, l=9.9, c=10.0, v=1.0)
          for i in range(n)]
     R[-3]["l"] = 9.8                              # đáy nhịp lùi 3 phiên trước hôm nay: LPS đã giữ đáy đủ 2 phiên
+    R[-1]["v"] = 0.5                              # hôm qua KL 0,5: phiên quay đầu hôm nay KL nhích lên (≥ 0,85 lần)
     return R + [dict(dict(d=TODAY, o=10.0, h=10.25, l=9.9, c=10.2, v=0.5), **(today or {}))]
 
 
@@ -32,10 +33,10 @@ def test_good_setup_rules():
     assert "lời/lỗ" in ok(plan=dict(rr=1.8))[1]
     assert not ok(plan=dict(kind="Không vào"))[0]
     # vừa bán mạnh: cần ≥ 2 phiên lùi KL thấp sau phiên đó (tính cả hôm nay)
-    R = bars()
+    R = bars(); R[-2]["v"] = 1.0
     assert "bán mạnh" in it.good_setup(dict(PLAN, selloff=R[-2]["d"]), R)[1]
     assert "bán mạnh" in it.good_setup(dict(PLAN, selloff=R[-3]["d"]), R)[1]     # phiên giữa KL = TB20: chưa cạn
-    R[-2]["v"] = 0.6
+    R[-2]["v"] = 0.55
     assert it.good_setup(dict(PLAN, selloff=R[-3]["d"]), R)[0]
     brk = dict(PLAN, kind="Phá trần (SOS)")
     assert "KL" in it.good_setup(brk, bars(), res=10.1)[1]
@@ -64,16 +65,22 @@ def test_auto_buy_writes_paper_book_once_and_not_portfolio(tmp_path, monkeypatch
     monkeypatch.setattr(it, "traffic_light", lambda *a: dict(light="red"))
     fetch = lambda s, days: [dict(bars()[-1], sym=s)]
 
-    lines = it.auto_buy(conn, fetch=fetch, now=NOW, log=lambda *a: None)
+    tape = lambda s: dict(n=5, total=1000, buy=600, sell=400, buy_pct=60, delta=200, big_buy=0, big_sell=0, items=[1])
+    lines = it.auto_buy(conn, fetch=fetch, now=NOW, log=lambda *a: None, trades=tape)
     assert [x.split()[1] for x in lines] == ["AAA", "BBB"]               # lời/lỗ cao xếp trước
     t = [dict(r) for r in conn.execute("SELECT sym, d, at, entry_px, stop, light, vx, close_pos FROM paper_trades ORDER BY sym")]
-    assert t[0] == dict(sym="AAA", d=TODAY, at="14:20", entry_px=10.2, stop=9.5, light="red", vx=0.5, close_pos=0.86)
+    assert t[0] == dict(sym="AAA", d=TODAY, at="14:20", entry_px=10.2, stop=9.5, light="red", vx=0.51, close_pos=0.86)
     assert conn.execute("SELECT count(*) FROM positions").fetchone()[0] == 0      # không đụng Danh mục thật
-    assert it.auto_buy(conn, fetch=fetch, now=NOW, log=lambda *a: None) == []     # không mua trùng trong ngày
+    saved = paper._trades(conn)[0]["tape"]                                 # khớp lệnh lúc mua được lưu, bỏ danh sách lệnh
+    assert saved["buy_pct"] == 60 and "items" not in saved
+    assert next(g for g in paper.score(conn)["groups"] if g["name"] == "Khớp lệnh lúc mua")["rows"][0]["label"] == "≥ 55%"
+    assert it.auto_buy(conn, fetch=fetch, now=NOW, log=lambda *a: None, trades=tape) == []     # không mua trùng trong ngày
     # hôm sau: lệnh hôm qua chưa bán hết -> không mua chồng
     conn.execute("INSERT INTO ohlcv(sym,d,o,h,l,c,v) VALUES ('AAA',?,10,10.25,9.9,10.2,0.5)", (TODAY,))
     conn.commit()
     assert "AAA" in paper.open_syms(conn)
+    item = next(x for x in paper.score(conn)["items"] if x["sym"] == "AAA")      # đã có nến phiên mua
+    assert (item["atc"], item["atc_gap"]) == (10.2, 0.0) and item["R_close"] is not None
 
 
 def test_paper_evaluate_stop_and_target():
@@ -106,6 +113,11 @@ def test_checklist_is_the_rule_source_of_good_setup():
     y = bars(); y[-2]["l"] = 9.7
     assert hold(y)["ok"] is False and "mới giữ đáy 1 phiên" in hold(y)["why"]   # đáy hôm qua, mua hôm nay
     assert hold(R, "Spring/Test")["ok"] is None
+    key = lambda R, k, plan=PLAN: next(x for x in it.checklist(plan, R) if x["key"] == k)
+    assert key(R, "turnvol")["ok"] and key(bars(today=dict(v=0.4)), "turnvol")["ok"] is False   # 0,4 < 0,85 × 0,5
+    assert key(R, "retrace")["ok"] is None                                  # kế hoạch không có mốc nhịp SOS
+    leg = lambda r: dict(PLAN, sos_leg=dict(base=9.0, top=11.0, retrace=r))
+    assert key(R, "retrace", leg(0.4))["ok"] and key(R, "retrace", leg(0.78))["ok"] is False
     t2 = lambda R: next(x for x in it.checklist(dict(PLAN, kind="Spring/Test"), R) if x["key"] == "test2")
     assert t2(R)["ok"] is False and "chưa có phiên tăng" in t2(R)["detail"]
     assert t2(bars(today=dict(l=9.7)))["ok"] is False and "lần test đầu" in t2(bars(today=dict(l=9.7)))["detail"]

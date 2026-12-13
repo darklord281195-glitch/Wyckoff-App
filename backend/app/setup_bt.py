@@ -59,6 +59,8 @@ VARIANTS = (
     ("Thêm: không Spring/Test + sẵn sàng ≥ 60 + giảm ≥ 20%", (), ("not_st", "scan")),
     ("Thêm: Spring/Test chỉ khi sẵn sàng ≥ 60", (), ("st_ready",)),
     ("Bỏ: Spring/Test chỉ ở lần test thứ 2", ("test2",), ()),
+    ("Thêm: KL quay đầu nhích lên", (), ("turnvol",)),
+    ("Thêm: LPS lùi ≤ 50% nhịp SOS", (), ("retrace",)),
 )
 
 
@@ -85,6 +87,7 @@ def candidates(R, IDX, start="0000", end="9999", floor=None) -> list[dict]:
             continue
         items = checklist(p, W, (a.get("range") or {}).get("res"), full_day=True)
         bad = {x["key"] for x in items if x["ok"] is False and not x["advisory"]}
+        adv = {x["key"] for x in items if x["ok"] is False and x["advisory"]}   # mục tham khảo không đạt
         if bad & {"plan", "zone"}:
             continue
         v20 = sum(x["v"] for x in R[i - 20:i]) / 20
@@ -96,6 +99,7 @@ def candidates(R, IDX, start="0000", end="9999", floor=None) -> list[dict]:
         out.append(dict(i=i, plan=p, bad=bad, mcdx=MC["banker"][i] > 0 if MC["banker"][i] is not None else None,
                         ready=ready, scan=ready and not a.get("weak_drop") and a.get("tag") not in (None, "mới tạo đáy"),
                         sell_prior=not p.get("selloff") or (len(after) >= 2 and all(x["v"] < v20 for x in after[-2:])),
+                        turnvol="turnvol" not in adv, retrace="retrace" not in adv,
                         few_lh=lh < 3, st_ok=not st or lh == 0, not_st=not st, st_ready=not st or ready,
                         vx=round(b["v"] / v20, 2) if v20 else 9.0,
                         close_pos=round((b["c"] - b["l"]) / rng, 2) if rng > 0 else 1.0))

@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS paper_trades (         -- sổ lệnh thử nghiệm:
   light TEXT, rr REAL, vx REAL, close_pos REAL,   -- đèn, lời/lỗ kế hoạch, KL đã khớp / TB20, vị trí giá trong biên độ phiên (0–1)
   why TEXT, plan TEXT,                             -- plan: JSON kế hoạch lúc mua (để phân tích lại điều kiện)
   slip REAL,                                       -- trượt giá mỗi chiều lúc mua (tỷ lệ, costs.slip_for); NULL = mức cố định cũ
+  tape TEXT,                                       -- JSON khớp lệnh lúc mua (mua chủ động %, lệnh lớn) để kiểm chứng sau; NULL = chưa có
   UNIQUE (d, sym)
 );
 CREATE TABLE IF NOT EXISTS job_runs (             -- mỗi lần chạy tác vụ tự động (scan / auto_buy / backup) cho trang Hệ thống
@@ -133,6 +134,9 @@ def _migrate(conn):
     pt = {r[1] for r in conn.execute("PRAGMA table_info(paper_trades)")}
     if pt and "slip" not in pt:
         conn.execute("ALTER TABLE paper_trades ADD COLUMN slip REAL")
+        conn.commit()
+    if pt and "tape" not in pt:
+        conn.execute("ALTER TABLE paper_trades ADD COLUMN tape TEXT")
         conn.commit()
     # bản cũ ghi chú cố định "đang giữ" khi ghi nhận mua (không đổi khi bán): bỏ, trạng thái giờ tính từ Danh mục
     if conn.execute("SELECT 1 FROM watchlist WHERE note='đang giữ' LIMIT 1").fetchone():   # chỉ ghi khi còn cần dọn

@@ -19,6 +19,15 @@ def test_sizing_and_exit_return():
     assert len(taken) == 1 and abs(eq[-1] - 1.02) < 1e-9 and abs(inv[2] - 0.1) < 1e-9 and inv[-1] == 0
 
 
+
+def test_liquidity_cap():
+    # vốn 1.000 triệu, phân bổ 10% = 100 triệu; mã GT TB20 1 tỷ -> tối đa 5% = 50 triệu = 5% vốn -> lãi 20% chỉ +1%
+    t = dict(trade("A", DATES[1], DATES[5], 20.0), liq=1.0)
+    eq, _, taken = P.simulate([t], DATES, flat("A"), capital=1000)
+    assert abs(eq[-1] - 1.01) < 1e-9 and taken[0]["capped"]
+    eq, _, _ = P.simulate([dict(t, liq=100.0)], DATES, flat("A"), capital=1000)   # mã thanh khoản lớn: không bị giới hạn
+    assert abs(eq[-1] - 1.02) < 1e-9
+
 def test_limits_hidden_and_priority():
     ts = [trade(f"S{i}", DATES[1], DATES[9], 0.0, ready=50 + i) for i in range(8)]       # 8 ứng viên cùng ngày
     ts.append(trade("R", DATES[1], DATES[9], 50.0, light="red"))                         # đèn đỏ: bị ẩn

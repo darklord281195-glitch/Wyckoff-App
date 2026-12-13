@@ -60,11 +60,12 @@ export default function Results() {
       <ForwardCard />
 
       <section className="card">
-        <h2>Backtest danh mục · vốn 100 triệu</h2>
+        <h2>Backtest danh mục · vốn {num(p.capital ?? 100)} triệu</h2>
         <p className="muted" style={{ marginTop: 0 }}>
           {fullDate(p.start)} → {fullDate(p.end)} · rủi ro {num(p.risk_pct, 1)}%/lệnh, tối đa {p.max_pos} lệnh, tổng rủi ro ≤ {num(p.max_heat, 1)}% vốn,
           ẩn tín hiệu theo đèn như app · vào {p.trades_taken}/{p.trades_total} lệnh · đã tính phí, thuế,{" "}
-          {p.slip != null ? `trượt giá tự tính TB ${num(p.slip, 2)}%/chiều` : "trượt giá 0,25%/chiều"} · chạy lúc {run.created}
+          {p.slip != null ? `trượt giá tự tính TB ${num(p.slip, 2)}%/chiều` : "trượt giá 0,25%/chiều"}
+          {p.liq_cap != null && ` · mỗi lệnh ≤ ${num(p.liq_cap)}% giá trị giao dịch TB20 của mã (${p.capped ?? 0} lệnh bị giới hạn)`} · chạy lúc {run.created}
         </p>
         <div className="row" style={{ gap: 16, marginBottom: 6, flexWrap: "wrap" }}>
           {SERIES.map((s) => (
