@@ -24,6 +24,7 @@ from ..fmt import num, pct, price as _p
 from . import fundamentals as fund
 from . import mcdx as mcdx_mod
 from .foreign import net_sum
+from . import corpact
 from .indicators import rsi, macd, ichimoku
 from .proprietary import prop_net
 
@@ -323,8 +324,9 @@ def eligible(r: dict) -> bool:
 def bars_until(conn, sym: str, d: str, days: int = 500) -> list[dict]:
     """Nến trong (d − days ngày, d], giống cửa sổ 500 ngày của scan.py."""
     since = (dt.date.fromisoformat(d) - dt.timedelta(days=days)).isoformat()
-    return [dict(x) for x in conn.execute("SELECT d,o,h,l,c,v FROM ohlcv WHERE sym=? AND d>? AND d<=? ORDER BY d",
+    rows = [dict(x) for x in conn.execute("SELECT d,o,h,l,c,v FROM ohlcv WHERE sym=? AND d>? AND d<=? ORDER BY d",
                                           (sym, since, d))]
+    return corpact.adjust(rows, corpact.factors(conn, sym))      # KL theo cổ tức cổ phiếu/thưởng, như get_ohlcv
 
 
 def plan_stats(conn) -> dict:

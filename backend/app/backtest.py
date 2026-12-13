@@ -20,6 +20,7 @@ from .core.data import get_ohlcv, sync_many
 from .core.wyckoff import analyse, ANALYSIS_DAYS
 from .core.market import traffic_light
 from .core.positions import simulate
+from .core import limits, corpact
 from .core.plan import TIME_STOP
 from .core.costs import BUY_FEE, SELL_FEE, SLIP_FIXED, slip_for, net_r
 from .core.foreign import backfill_foreign, net_sum
@@ -45,15 +46,18 @@ def _liq(R, i):
     return sum(r["v"] for r in R[i - 19:i + 1]) / 20 * R[i]["c"] if i >= 19 else 0.0
 
 
-def _fill(R, i, p):
+def _fill(R, i, p, floor=None):
     """Khớp lệnh mua trong WAIT phiên sau phiên tín hiệu i -> (phiên khớp, giá khớp, phiên kết thúc chờ).
     Kế hoạch Phá trần: khớp giá đóng cửa của phiên đóng cửa trong vùng với KL ≥ 1,5×TB20 (điều kiện SOS).
     Còn lại: lệnh giới hạn ở entry_hi (mở cửa ≤ entry_hi khớp giá mở cửa; lùi về chạm entry_hi khớp entry_hi).
-    Hủy khi giá xuống dưới cắt lỗ trước khi khớp."""
+    Hủy khi giá xuống dưới cắt lỗ trước khi khớp. Phiên trần trắng (cả phiên đứng giá trần) không có người bán: bỏ qua.
+    Phiên khớp đóng cửa giá sàn (mua xong là kẹt) vẫn tính là khớp như thực tế."""
     lo, hi, stop = p["entry_lo"], p["entry_hi"], p["stop"]
     breakout = (p["kind"] or "").startswith("Phá trần")
     for k in range(i + 1, min(i + 1 + WAIT, len(R))):
         b = R[k]
+        if limits.locked(b, R[k - 1]["c"], floor) == "up":
+            continue
         if breakout:
             if lo <= b["c"] <= hi and b["v"] >= 1.5 * sum(r["v"] for r in R[k - 20:k]) / 20:
                 return k, b["c"], k
@@ -80,7 +84,8 @@ def run_symbol(sym, R, IDX, start="0000", end="9999", orders=None, slip=None, ti
         if _liq(R, i) < MIN_LIQ_BIL:                 # tín hiệu mua chỉ báo cho mã đủ thanh khoản: bỏ qua sớm cho nhanh
             prev = None; i += 1; continue
         k = bisect.bisect_right(DI, D[i]) - 1
-        r = analyse(_window(R, D, i), _window(IDX, DI, k) if k >= 0 else None)
+        # floor: làm tròn giá kế hoạch theo bước giá + nhận diện trần/sàn, như bộ quét hằng ngày
+        r = analyse(_window(R, D, i), _window(IDX, DI, k) if k >= 0 else None, floor or "UPCOM")
         sigs = [x for x in sig.build(sym, r, prev, False) if x["kind"] in sig.BUY] if r else []
         prev, p = r, (r or {}).get("plan") or {}
         if not sigs or not p.get("entry_hi") or not p.get("stop"):
@@ -88,11 +93,11 @@ def run_symbol(sym, R, IDX, start="0000", end="9999", orders=None, slip=None, ti
         x = min(sigs, key=lambda x: x["prio"])
         if orders is not None:
             orders[x["kind"]] += 1
-        f, px, j = _fill(R, i, p)
+        f, px, j = _fill(R, i, p, floor or "UPCOM")
         if f is None:
             i, prev = j + 1, None; continue
         targets = [t["price"] for t in p["targets"]]
-        s = simulate(px, p["stop"], targets, R[f:], time_stop)
+        s = simulate(px, p["stop"], targets, R[f:], time_stop, floor or "UPCOM")
         e = bisect.bisect_left(D, s["exits"][-1]["d"]) if not s["open"] else len(R) - 1
         gross = sum(z["frac"] * z["px"] for z in s["exits"]) + s["left"] * R[e]["c"]
         sl = slip if slip is not None else slip_for(px, _liq(R, f), floor)
@@ -213,6 +218,9 @@ def collect(conn, syms, start, end, slip=None, time_stops=(TIME_STOP,), log=prin
     Nhiều time_stop thì chạy lại run_symbol cho từng giá trị (điểm vào giống nhau, chỉ khác luật thoát).
     slip: None = trượt giá tự tính theo bước giá (sàn của mã) + thanh khoản."""
     t0 = time.time()
+    err = corpact.sync(conn, syms)        # sự kiện cổ tức cổ phiếu/thưởng để điều chỉnh KL (tải lại khi cũ hơn 7 ngày)
+    if err:
+        log(f"  Không tải được sự kiện chia cổ phiếu của {len(err)} mã (KL các mã này chưa điều chỉnh)")
     IDX = get_ohlcv(conn, INDEX, HISTORY + 400, refresh=False)
     idx_c = {r["d"]: r["c"] for r in IDX}
     lst = listing(conn)

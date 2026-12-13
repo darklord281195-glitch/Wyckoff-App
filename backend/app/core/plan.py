@@ -6,6 +6,8 @@ Hàm thuần: nhận R (OHLCV), kết quả analyse() và chỉ số các mốc 
 """
 import math
 from ..fmt import price, num, day, pct
+from . import limits
+from .limits import tick       # bước giá (giữ tên plan.tick cho code cũ)
 
 REVERSAL = 3          # P&F 3 ô đảo chiều (chuẩn Wyckoff)
 TIME_STOP = 20        # số phiên chờ tối đa sau khi vào mà giá chưa chạm T1
@@ -21,14 +23,6 @@ def _mean(xs):
 
 
 # ---------------------------------------------------------------- bước giá
-def tick(p: float, floor: str) -> float:
-    """Bước giá (nghìn đồng). HOSE: dưới 10.000đ là 10đ, dưới 50.000đ là 50đ, còn lại 100đ.
-    HNX/UPCoM/không rõ sàn: 100đ (bội số 100đ hợp lệ ở mọi sàn)."""
-    if floor == "HOSE":
-        return 0.01 if p < 10 else 0.05 if p < 50 else 0.1
-    return 0.1
-
-
 def on_tick(p, floor, up=False):
     """Làm tròn p xuống (mặc định) hoặc lên theo bước giá của sàn; floor=None thì giữ nguyên."""
     if p is None or not floor:
@@ -129,7 +123,7 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
     plan = dict(kind=None, entry_lo=None, entry_hi=None, trigger="", stop=None, stop_reason="",
                 time_stop=TIME_STOP, targets=[], rr=None, risk_pct=None, ready=readiness(R, r, ix), notes=[])
 
-    recent_test = [e for e in r["events"] if e["k"] in ("Spring", "ST") and e["d"] >= R[max(0, n - 15)]["d"]]
+    recent_test = [e for e in r["events"] if e["k"] in ("Spring", "ST", "Test") and e["d"] >= R[max(0, n - 15)]["d"]]
     fbx = failed_breakout(R, res)
     fb = fb_top = None
     if fbx:
@@ -137,7 +131,7 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
     deep = None
     if fb and c < fb * 0.99:
         # đã thủng cả nền trước cú vượt: chờ LPS sâu ở đáy nâng gần nhất trong vùng (không quay lại kế hoạch phá trần)
-        lows = [e["price"] for e in r["events"] if e["k"] in ("ST", "Spring") and e["price"] < c * 0.99]
+        lows = [e["price"] for e in r["events"] if e["k"] in ("ST", "Spring", "Test") and e["price"] < c * 0.99]
         deep = max(lows) if lows else None
     if fb and tag not in ("D-SOS", "E?", "dưới hỗ trợ") and c < fb * 0.99:
         ma50 = r.get("ma50") or c
@@ -183,7 +177,8 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
         if tag in ("sát trần", "B/C"):
             plan["notes"].append("Chưa có SOS: đây là kế hoạch chờ, chưa phải điểm vào.")
     elif tag in ("sát trần", "B/C") and recent_test:
-        t = min(recent_test, key=lambda e: e["price"])
+        t = min((e for e in recent_test if e["k"] != "Test"), key=lambda e: e["price"], default=None) \
+            or min(recent_test, key=lambda e: e["price"])
         # Spring trong 15 phiên được ưu tiên hơn ST (nhãn trên bảng tổng quan và bộ lọc Spring / ST)
         plan["test_kind"] = "Spring" if any(e["k"] == "Spring" for e in recent_test) else "ST"
         plan.update(kind="Spring/Test", entry_lo=min(sup, t["price"]) * 1.005, entry_hi=max(sup, t["price"]) * 1.04,
@@ -196,6 +191,12 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
                 and (bar["c"] - bar["l"]) / (bar["h"] - bar["l"]) < 0.5:
             plan["notes"].insert(0, f"Spring {day(t['d'])} có KL lớn (x{num(t['vx'], 1)}) mà đóng cửa nửa dưới phiên: "
                                     "kém tin cậy, cần một phiên Test KL thấp xác nhận.")
+        if t["k"] == "Spring" and t.get("stype"):
+            plan["notes"].append({1: f"Spring loại 1 (thủng sâu {num(t.get('depth'), 1)}% hoặc KL lớn): rũ bỏ mạnh, "
+                                     "bắt buộc chờ Test KL thấp; thủng lại đáy Spring là gãy thật.",
+                                  2: f"Spring loại 2 (thủng {num(t.get('depth'), 1)}%): chờ Test KL thấp hơn Spring.",
+                                  3: f"Spring loại 3 (thủng nông {num(t.get('depth'), 1)}%, KL thấp): cung đã cạn, "
+                                     "Test đầu tiên giữ đáy là điểm mua."}[t["stype"]])
     elif tag == "dưới hỗ trợ":
         plan.update(kind="Không vào", trigger=f"Giá dưới hỗ trợ {price(sup)}: chờ phiên đóng cửa trở lại trên hỗ trợ "
                                              "với KL thấp (Spring) rồi mới tính.")
@@ -210,7 +211,9 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
     plan["entry_lo"] = on_tick(plan["entry_lo"], floor, up=True)
     plan["entry_hi"] = on_tick(plan["entry_hi"], floor)
     plan["stop"] = on_tick(plan["stop"], floor)
-    _scenario(plan, R, res)
+    _scenario(plan, R, res, floor)
+    if r.get("limit") == "dn":
+        plan["notes"].insert(0, "Hôm nay đóng cửa giá sàn: KL thấp là do hết người mua, không phải cạn cung. Chưa mua.")
 
     # mục tiêu: kháng cự gần + Nhân–Quả (P&F)
     end = ix.get("lps") or ix.get("pk") or (n - 1)
@@ -290,15 +293,17 @@ def make_plan(R, r: dict, ix: dict, floor: str | None = None) -> dict | None:
     return plan
 
 
-def selloff(R, look: int = SELLOFF_LOOK) -> str | None:
+def selloff(R, look: int = SELLOFF_LOOK, floor: str | None = None) -> str | None:
     """Phiên bán mạnh chưa cạn cung: trong `look` phiên gần nhất có phiên giảm ≥ 3%, KL ≥ 1,2 lần TB20 và đóng cửa ở 1/3
-    dưới của biên độ, mà trước phiên cuối chưa có 2 phiên liên tiếp KL < TB20 (TB20 tại ngày bán mạnh).
+    dưới của biên độ - hoặc phiên đóng cửa giá sàn (KL bao nhiêu cũng vậy: sàn trắng KL thấp vì hết người mua, nến
+    không biên độ) - mà trước phiên cuối chưa có 2 phiên liên tiếp KL < TB20 (TB20 tại ngày bán mạnh).
     Trả về ngày của phiên bán mạnh gần nhất như vậy, hoặc None (không có / đã cạn cung)."""
     for i in range(len(R) - 1, max(21, len(R) - look) - 1, -1):
         x, p = R[i], R[i - 1]
         rng = x["h"] - x["l"]
         v20 = _mean([y["v"] for y in R[i - 20:i]])
-        if rng > 0 and x["c"] <= p["c"] * 0.97 and x["v"] >= 1.2 * v20 and (x["c"] - x["l"]) / rng <= 1 / 3:
+        at_floor = limits.state(x, p["c"], floor) == "dn"
+        if at_floor or (rng > 0 and x["c"] <= p["c"] * 0.97 and x["v"] >= 1.2 * v20 and (x["c"] - x["l"]) / rng <= 1 / 3):
             low = [y["v"] < v20 for y in R[i + 1:-1]]
             return None if any(a and b for a, b in zip(low, low[1:])) else x["d"]
     return None
@@ -320,7 +325,7 @@ def failed_breakout(R, res: float, look: int = 5, base: int = 7) -> tuple[float,
     return min(x["l"] for x in R[i0 - base:i0]), max(x["h"] for x in R[i0:])
 
 
-def _scenario(plan: dict, R, res: float):
+def _scenario(plan: dict, R, res: float, floor: str | None = None):
     """Thêm vào kế hoạch: ngưỡng KL bằng số (triệu cp), các bước mua chia 1/3, điều kiện hủy và cảnh báo phiên bán mạnh."""
     kind = plan["kind"]
     if not plan["entry_lo"] or kind not in BUY_KINDS:
@@ -357,16 +362,19 @@ def _scenario(plan: dict, R, res: float):
         f"{vol_now}.",
         f"Giá đã vượt {price(plan['entry_hi'])}: không mua đuổi.",
         "Hàng về chiều T+2: nếu bị đạp ngay, lỗ thực tế có thể gấp đôi khoảng cắt lỗ, nên bước đầu chỉ 1/3."])
-    d = selloff(R)
+    d = selloff(R, floor=floor)
     if d:
-        steps.insert(0, f"Vừa có phiên bán mạnh {day(d)} (giảm ≥ 3%, KL lớn, đóng cửa gần đáy phiên): chưa mua, "
+        steps.insert(0, f"Vừa có phiên bán mạnh {day(d)} (giảm ≥ 3% KL lớn đóng cửa gần đáy phiên, hoặc giảm sàn): chưa mua, "
                         f"chờ ít nhất 2 phiên lùi với KL < {lo_v} triệu cp rồi mới xét bước 1.")
         plan["notes"].insert(0, f"Phiên {day(d)} bị bán mạnh: cung còn, điểm mua lùi lại, có thể phải chờ LPS thấp hơn.")
     plan.update(steps=steps, cancel=cancel, selloff=d, timing=timing)
 
 
-def supply_sign(R) -> bool:
-    """Dấu hiệu cung phiên cuối: KL ≥ 2 lần TB20 nhưng giá đóng ở 40% dưới của biên độ phiên."""
+def supply_sign(R, floor: str | None = None) -> bool:
+    """Dấu hiệu cung phiên cuối: KL ≥ 2 lần TB20 nhưng giá đóng ở 40% dưới của biên độ phiên, hoặc đóng cửa giá sàn
+    (sàn trắng: nến không biên độ, KL thấp vì hết người mua - cung áp đảo hoàn toàn)."""
     V = [x["v"] for x in R]; x = R[-1]
+    if len(R) > 1 and limits.state(x, R[-2]["c"], floor) == "dn":
+        return True
     rng = x["h"] - x["l"]
     return rng > 0 and V[-1] >= 2 * _mean(V[-21:-1]) and (x["c"] - x["l"]) / rng <= 0.4

@@ -36,3 +36,12 @@ $settings4 = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimi
 Register-ScheduledTask -TaskName "Wyckoff Watchdog" -Action $action4 -Trigger $trigger4 -Settings $settings4 `
     -Description "Kiem tra suc khoe he thong Wyckoff, bao Telegram khi co loi" -Force | Out-Null
 Write-Host "Da dang ky task 'Wyckoff Watchdog' (16:30, thu 2-6)."
+
+# Review hang thang: 07:30 ngay 1 moi thang (chay lai backtest, Claude Code doc code + so lieu, lap ke hoach vao logs\,
+# gui Telegram de nguoi dung duyet; khong sua code). Go: Unregister-ScheduledTask -TaskName "Wyckoff Monthly Review"
+# New-ScheduledTaskTrigger khong co lich theo thang nen tao bang schtasks roi dat Settings nhu cac task khac.
+$bat5 = Join-Path $PSScriptRoot "monthly-review.bat"
+schtasks /Create /TN "Wyckoff Monthly Review" /TR "cmd.exe /c $bat5" /SC MONTHLY /D 1 /ST 07:30 /F | Out-Null
+$settings5 = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 90) -RunOnlyIfNetworkAvailable
+Set-ScheduledTask -TaskName "Wyckoff Monthly Review" -Settings $settings5 | Out-Null
+Write-Host "Da dang ky task 'Wyckoff Monthly Review' (07:30 ngay 1 hang thang)."

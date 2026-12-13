@@ -4,14 +4,18 @@ Dùng chung cho cảnh báo danh mục hằng ngày (scan, api) và backtest, n�
 Hàm thuần, không lưu trạng thái: mỗi lần gọi chạy lại từ phiên mua, nên lỡ vài ngày quét vẫn ra đúng.
 """
 from ..fmt import price
+from . import limits
 from .plan import TIME_STOP, TRAIL
 
 SETTLE = 2        # T+2: hàng về chiều phiên thứ 2 sau ngày mua -> sớm nhất bán ở phiên đó (giá đóng cửa)
 PART = 1 / 3      # tỷ lệ bán ở mỗi mục tiêu; mục tiêu cuối bán hết phần còn lại
 
 
-def simulate(entry_px: float, stop: float, targets: list[float], bars: list[dict], time_stop: int = TIME_STOP) -> dict:
+def simulate(entry_px: float, stop: float, targets: list[float], bars: list[dict], time_stop: int = TIME_STOP,
+             floor: str | None = None) -> dict:
     """bars[0] = phiên mua (đã khớp ở entry_px), các phiên sau tăng dần theo ngày.
+    floor = sàn (HOSE/HNX/UPCOM): phiên sàn trắng (cả phiên đứng giá sàn) không bán được, lệnh bán dời sang phiên sau
+    (trước đây backtest giả định luôn bán được ở giá mở cửa, nên lỗ khi giảm sàn liên tiếp bị tính nhẹ hơn thực tế).
 
     Luật: đóng cửa dưới cắt lỗ -> bán phiên sau · chạm T1 -> bán 1/3, dời cắt lỗ về giá vốn · chạm T2 -> bán 1/3 ·
     mục tiêu cuối -> bán hết · sau T1 dời cắt lỗ lên đáy thấp nhất TRAIL phiên · time_stop phiên chưa chạm T1 -> bán.
@@ -22,8 +26,9 @@ def simulate(entry_px: float, stop: float, targets: list[float], bars: list[dict
     ev = lambda b, kind, text: events.append(dict(d=b["d"], kind=kind, text=text))
     for i, b in enumerate(bars):
         can = i >= SETTLE
+        stuck = i > 0 and limits.locked(b, bars[i - 1]["c"], floor) == "dn"     # sàn trắng: không có người mua
         if pending:                                        # lệnh bán đã báo từ phiên trước
-            if can:
+            if can and not stuck:
                 exits.append(dict(d=b["d"], px=b["c"] if i == SETTLE else b["o"], frac=left, why=pending))
                 left, pending = 0, None
                 break

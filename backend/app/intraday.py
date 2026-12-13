@@ -90,7 +90,8 @@ def checklist(plan: dict | None, R: list[dict], res: float | None = None, full_d
     rr = p.get("rr") or 0
     add("rr", "Lời/lỗ ≥ 2", rr >= 2, f"lời/lỗ {num(rr, 1)}", f"lời/lỗ {num(rr, 1)} < 2")
     rng = b["h"] - b["l"]
-    pos = (b["c"] - b["l"]) / rng if rng > 0 else 1.0
+    # nến không biên độ: đứng giá trần (tăng) thì coi là đỉnh phiên, đứng giá sàn (giảm, sàn trắng) là đáy phiên
+    pos = (b["c"] - b["l"]) / rng if rng > 0 else (1.0 if b["c"] >= y["c"] else 0.0)
     add("upper", "Giá ở nửa trên biên độ phiên", pos >= 0.5,
         f"{round(pos * 100)}% biên độ (thấp {_p(b['l'])} – cao {_p(b['h'])})", "giá ở nửa dưới biên độ phiên")
     if p["kind"] in TURN:

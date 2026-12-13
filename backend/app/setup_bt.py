@@ -24,6 +24,7 @@ from .core.data import get_ohlcv
 from .core.wyckoff import analyse
 from .core.plan import BUY_KINDS
 from .core.positions import simulate
+from .core import limits, corpact
 from .core.costs import slip_for, net_r
 from .core.paper import GROUPS, FULL, BT_PERIODS
 from .core import mcdx
@@ -80,6 +81,8 @@ def candidates(R, IDX, start="0000", end="9999", floor=None) -> list[dict]:
         # lọc nhanh trước checklist (checklist kiểm lại đúng điều kiện này)
         if p.get("kind") not in BUY_KINDS or not p.get("entry_lo") or not p["entry_lo"] <= b["c"] <= p["entry_hi"]:
             continue
+        if limits.locked(b, R[i - 1]["c"], floor or "UPCOM") == "up":     # trần trắng: không mua được ở giá đóng cửa
+            continue
         items = checklist(p, W, (a.get("range") or {}).get("res"), full_day=True)
         bad = {x["key"] for x in items if x["ok"] is False and not x["advisory"]}
         if bad & {"plan", "zone"}:
@@ -108,7 +111,7 @@ def trades_for(sym, R, cands, ignore=(), require=(), slip=None, floor=None) -> l
             continue
         i, p = c["i"], c["plan"]
         px = R[i]["c"]
-        s = simulate(px, p["stop"], [t["price"] for t in p.get("targets", [])], R[i:])
+        s = simulate(px, p["stop"], [t["price"] for t in p.get("targets", [])], R[i:], floor=floor)
         e = bisect.bisect_left(D, s["exits"][-1]["d"]) if not s["open"] else len(R) - 1
         gross = sum(z["frac"] * z["px"] for z in s["exits"]) + s["left"] * R[e]["c"]
         sl = slip if slip is not None else slip_for(px, _liq(R, i), floor)
@@ -125,6 +128,7 @@ def trades_for(sym, R, cands, ignore=(), require=(), slip=None, floor=None) -> l
 def collect(conn, syms, start, end, slip=None, log=print) -> dict:
     """{biến thể: [lệnh]} cho mọi mã; đèn lúc mua gắn sau khi đã cộng đủ độ rộng thị trường."""
     t0 = time.time()
+    corpact.sync(conn, syms)              # sự kiện cổ tức cổ phiếu/thưởng để điều chỉnh KL
     IDX = get_ohlcv(conn, INDEX, HISTORY + 400, refresh=False)
     lst = listing(conn)
     up, tot = defaultdict(int), defaultdict(int)

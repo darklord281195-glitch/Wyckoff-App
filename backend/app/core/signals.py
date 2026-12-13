@@ -43,7 +43,13 @@ def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool) -> list[dict
     pt = plan_text(p)
     ready = (p.get("ready") or {}).get("score", 0)
 
-    if liquid and not r.get("weak_drop") and ready >= READY_BUY:
+    dd = r.get("distrib") or {}
+    # vùng phân phối đang diễn ra (UTAD/SOW/LPSY/Markdown): không báo mua theo luật tích lũy. Vùng chưa rõ (Pha B?, ngay
+    # sau đợt tăng ≥ 30%) vẫn báo: chặn cả nhóm này làm backtest kém đi ở cả 2019–23 lẫn 2024–26 (chỉ ghi chú trên web)
+    dist_on = bool(dd) and dd.get("tag") != "Pha B?"
+    # đóng cửa giá sàn: KL thấp là do hết người mua - mọi luật "KL thấp = cạn cung" đọc sai, không báo mua
+    at_floor = r.get("limit") == "dn"
+    if liquid and not r.get("weak_drop") and ready >= READY_BUY and not dist_on and not at_floor:
         # LPS chỉ báo khi giá đã giữ đáy LPS ít nhất LPS_HOLD phiên (đáy hôm nay là giá còn đang giảm)
         if r["tag"] == "D-LPS" and (r.get("vx") or 9) < 1.0 and (r.get("lps_age") or 0) >= LPS_HOLD \
                 and not p.get("selloff"):     # vừa bị bán mạnh: chưa phải LPS
@@ -51,17 +57,20 @@ def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool) -> list[dict
         sos = r.get("sos")
         if sos and sos["d"] == today:
             add("SOS mới", f"{sym} {_p(r['c'])} · vượt trần {_p(r['range']['res'])} KL x{num(sos['vx'], 1)} · "
-                           f"chờ Backup: {pt}")
+                           + (f"⚠ SOS yếu: {sos['weak']} · " if sos.get("weak") else "") + f"chờ Backup: {pt}")
         sup = r["range"]["sup"]
+        cpos = (r.get("vsa") or {}).get("close_pos", 1.0)
         for e in r["events"]:
             if e["d"] != today or r["c"] < sup or r["stage"] == "failed":
                 continue
             vx = e["vx"] or 9
-            # Spring: thủng đáy SC rồi đóng lại trên đáy, KL dưới TB20
-            # ST: chạm trong 2% quanh đáy với KL rất thấp (cung cạn rõ)
-            if (e["k"] == "Spring" and vx < 1.0) or (e["k"] == "ST" and e["price"] <= sup * 1.02 and vx < 0.7):
+            # chỉ mua ở lần test thứ 2 (Test): sau Spring/ST giá đã bật ≥ 5% có phiên KL ≥ TB20, nay lùi lại với KL dưới
+            # TB20 VÀ dưới KL của Spring/ST (so với chính lần test, không chỉ TB20), đáy cao hơn, đóng cửa nửa trên phiên.
+            # Không báo ngay ngày Spring/ST nữa (kế hoạch luôn nói chờ lần test thứ 2; backtest lần đầu −0,27R/−0,53R)
+            if e["k"] == "Test" and vx < 1.0 and cpos >= 0.5:
                 lh = r.get("lh")
-                add("Spring", f"{sym} {_p(r['c'])} · {e['k']} về {_p(e['price'])} KL x{num(vx, 1)} · {pt}"
+                add("Spring", f"{sym} {_p(r['c'])} · Test {e.get('of_k', '')} {day(e.get('of', today))} về {_p(e['price'])} "
+                              f"KL x{num(vx, 1)} · {pt}"
                     + (f" · ⚠ {len(lh)} đỉnh hạ, chờ vượt {_p(lh[-1]['h'])}" if lh else ""))
         if r["tag"] == "D sớm" and (not prev or prev.get("tag") != "D sớm"):
             add("D sớm", f"{sym} {_p(r['c'])} · {r['extra']} · điểm {ready} · {pt}")
@@ -81,21 +90,21 @@ def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool) -> list[dict
             add("Gãy hỗ trợ", f"{sym} {_p(r['c'])} · thủng mốc cắt lỗ {_p(pstop)}")
     # phân phối: chỉ UTAD có tác dụng trong kiểm chứng 2019–2026 (10 phiên sau kém TB 0,5–0,9 điểm %, yếu);
     # SOW/LPSY không khác trung bình nên chỉ hiển thị trên web, không báo
-    dd = r.get("distrib") or {}
-    if in_watchlist and any(e["k"] == "UTAD" and e["d"] == today for e in dd.get("events", [])):
+    # UTAD xác nhận hôm nay = phiên đóng cửa lại dưới đỉnh (có thể sau 1–4 phiên đóng cửa trên đỉnh)
+    if in_watchlist and any(e["k"] == "UTAD" and e.get("conf", e["d"]) == today for e in dd.get("events", [])):
         add("UTAD", f"{sym} {_p(r['c'])} · vượt đỉnh {_p(dd['top'])} rồi đóng cửa dưới: dấu hiệu phân phối, cân nhắc siết cắt lỗ")
     for s in out:
         s["prio"] = PRIORITY[s["kind"]]; s["rs20"] = r.get("rs20")
     return out
 
 
-def position_alerts(sym: str, positions: list[dict], bars: list[dict], rs20=None) -> list[dict]:
+def position_alerts(sym: str, positions: list[dict], bars: list[dict], rs20=None, floor: str | None = None) -> list[dict]:
     """Việc cần làm trong phiên cuối của `bars` với các lệnh đang giữ của một mã (luật ở positions.simulate).
     positions: dict(entry_d, entry_px, stop, targets=[...]); bars: OHLCV của mã, phủ từ ngày mua.
     Mỗi loại một dòng vì khóa bảng signals là (date, sym, kind)."""
     today, texts = bars[-1]["d"], {}
     for p in positions:
-        s = simulate(p["entry_px"], p["stop"], p["targets"], [b for b in bars if b["d"] >= p["entry_d"]])
+        s = simulate(p["entry_px"], p["stop"], p["targets"], [b for b in bars if b["d"] >= p["entry_d"]], floor=floor)
         for e in s["events"]:
             if e["d"] == today:
                 texts.setdefault(e["kind"], []).append(f"mua {day(p['entry_d'])} giá {_p(p['entry_px'])}: {e['text']}")

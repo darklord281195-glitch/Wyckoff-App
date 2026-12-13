@@ -127,7 +127,11 @@ def test_classify_variant_and_phase():
     base = dict(tag="B/C", events=[dict(k="SC"), dict(k="AR"), dict(k="ST")], distrib=None)
     assert classify(base)["variant"] == "acc" and classify(base)["phase"] == "B"          # Pha B: chưa rõ mẫu
     base["events"].append(dict(k="Spring"))
+    base["spring_age"] = 5                                   # Spring còn mới -> Pha C
     assert classify(base)["variant"] == "acc1" and classify(base)["phase"] == "C"
+    base["spring_age"] = 60                                  # Spring cũ, chưa có SOS -> không còn Pha C
+    assert classify(base)["phase"] == "B" and "đã cũ" in classify(base)["note"]
+    base["spring_age"] = 5
     d = dict(base, distrib=dict(tag="SOW", events=[dict(k="BC"), dict(k="AR"), dict(k="SOW")]))
     assert (classify(d)["variant"], classify(d)["phase"]) == ("dist2", "D")
 
@@ -151,3 +155,24 @@ def test_lower_highs():
     assert [hs[i] for i in ch] == [20, 19, 18, 17]
     R[-1]["c"] = 17.5            # đóng vượt đỉnh hạ gần nhất: chuỗi bị phá
     assert lower_highs(R, 0, w=2) == []
+
+
+def test_market_review_red_with_spring():
+    """Phiên 11/12/2026: đèn đỏ, giá sát đáy vùng sau Spring -> liệt kê điều kiện lên vàng/xanh và mốc kịch bản."""
+    from app.core.market import market_review
+    idx = dict(c=1660.1, ma50=1711.6, ma200=1774.0, breadth=23, avg20=444.26, v=392.6, vx=0.87,
+               range=dict(start="2026-07-28", sup=1651.2, res=1874.48),
+               events=[dict(d="2026-07-28", k="SC", pos="low", price=1651.2),
+                       dict(d="2026-11-26", k="Spring", pos="low", price=1622.08)],
+               lh=[dict(d="2026-10-26", h=1781.45), dict(d="2026-11-16", h=1753.01)],
+               schema=dict(title="Tái tích lũy", phase="C", note="..."))
+    hist = [dict(d=f"2026-11-{i:02d}", b=b) for i, b in enumerate([50, 45, 40, 30, 25, 20, 22, 23], 1)]
+    r = market_review(idx, hist, [dict(name="A", n=5, rs20=3.0), dict(name="B", n=1, rs20=9.0)])
+    assert r["light"] == "red"
+    y = {x["label"]: x for x in r["checks"]["yellow"]}
+    assert not y["Độ rộng ≥ 30% mã trên MA50"]["ok"] and "7 điểm" in y["Độ rộng ≥ 30% mã trên MA50"]["short"]
+    assert r["structure"]["floor"] == 1622.08 and r["structure"]["floor_k"] == "Spring" and r["structure"]["pos"] == 4
+    assert [round(x["level"], 2) for x in r["up"]] == [1622.08, 1711.6, 1753.01, 1874.48]    # gần nhất trước
+    assert "SOW" in r["down"][0]["text"] and "666" in r["down"][0]["text"]               # KL 1,5×TB20
+    assert r["breadth"]["d5"] == -17 and r["breadth"]["trend"] == "đang xấu đi"
+    assert [s["name"] for s in r["strong"]] == ["A"]                                       # ngành < 3 mã bị bỏ

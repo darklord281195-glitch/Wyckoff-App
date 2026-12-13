@@ -8,7 +8,7 @@ from .db import connect
 from .config import LOG_DIR, MIN_LIQ_BIL
 from .core.data import get_ohlcv, fetch_remote, add_atc, fetch_trades
 from .core.wyckoff import analyse, trim, ANALYSIS_DAYS
-from .core.market import traffic_light
+from .core.market import traffic_light, breadth_history, market_review
 from .core.positions import simulate
 from .core.foreign import get_foreign, MAX_SESSIONS as FX_MAX
 from .core.proprietary import get_prop
@@ -322,6 +322,25 @@ def _fx_sessions(code: str, at: str | None, res: dict | None) -> int:
     return max(FX_MAX, n + 5)
 
 
+_REVIEW_CACHE: dict[str, dict] = {}
+
+
+def _market_review(at: str | None):
+    """Đánh giá VNINDEX tại phiên quét `at` (mặc định mới nhất); chưa quét phiên đó thì None. Nhớ theo phiên."""
+    d = at if at and conn.execute("SELECT 1 FROM scan_results WHERE sym=? AND date=?", (INDEX, at)).fetchone() \
+        else None if at else _session()
+    row = d and conn.execute("SELECT data FROM scan_results WHERE sym=? AND date=?", (INDEX, d)).fetchone()
+    if not row:
+        return None
+    key = d + "|" + str(conn.execute("SELECT count(*) FROM scan_results WHERE sym=?", (INDEX,)).fetchone()[0])
+    if key not in _REVIEW_CACHE:
+        secs = [dict(r) for r in conn.execute(
+            "SELECT name, n, rs20, pct_d FROM sector_stats WHERE date=? ORDER BY rs20 DESC", (d,))]
+        _REVIEW_CACHE.clear()
+        _REVIEW_CACHE[key] = dict(date=d, **market_review(json.loads(row[0]), breadth_history(conn, d, 60, INDEX), secs))
+    return _REVIEW_CACHE[key]
+
+
 @app.get("/api/symbols/{code}")
 def symbol(code: str, at: dt.date | None = None, start: dt.date | None = Query(None, alias="from")):
     """Phân tích tại phiên `at` (chỉ dữ liệu tới đó; có `from` thì chỉ dò vùng trong khoảng from–at).
@@ -349,7 +368,8 @@ def symbol(code: str, at: dt.date | None = None, start: dt.date | None = Query(N
                 sector=info.get("icb_name"), unit="pt" if len(code) > 3 else "k",    # VNM, VND... là cổ phiếu
                 ohlcv=full,
                 analysis=res, signals=signals(120, code, at), at=at, start=start, foreign=fx, foreign_error=fx_err, proprietary=prop, proprietary_error=prop_err, plan_stats=dict(st) if st else None,
-                scenario_stats=dict(light=light, rows=sc), fundamentals=fundamentals, in_watchlist=code in watchlist(conn))
+                scenario_stats=dict(light=light, rows=sc), fundamentals=fundamentals, in_watchlist=code in watchlist(conn),
+                market_review=_market_review(at) if code == INDEX else None)
 
 
 @app.get("/api/health")

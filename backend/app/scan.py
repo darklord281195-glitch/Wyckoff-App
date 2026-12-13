@@ -17,6 +17,7 @@ from .core.wyckoff import analyse, trim
 from .core.market import traffic_light
 from .core import signals as sig
 from .universe import universe, watchlist, refresh_listing, listing, INDEX
+from .core import corpact
 from . import notify, charts, backup
 from .core import risk as risk_mod
 from .core import sectors as sectors_mod
@@ -72,6 +73,13 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
         except Exception as e:
             log.warning("Không cập nhật được danh sách mã (%s), dùng danh sách cũ", e)
     lst = listing(conn)
+    if refresh:     # sự kiện cổ tức cổ phiếu/thưởng (điều chỉnh KL), mỗi mã tải lại sau 7 ngày
+        try:
+            err = corpact.sync(conn, symbols or universe(conn, groups))
+            if err:
+                log.warning("Không tải được sự kiện chia cổ phiếu của %d mã", len(err))
+        except Exception as e:
+            log.warning("Không cập nhật được sự kiện chia cổ phiếu (%s)", e)
     held = {}                                     # lệnh đang giữ theo mã
     if at:     # phiên cũ: lệnh đã mua tới phiên đó và chưa bán hết trước phiên đó
         held_q = ("SELECT * FROM positions WHERE entry_d<=? AND (exit_d IS NULL OR exit_d>?)", (scan_date, scan_date))
@@ -132,7 +140,8 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
             conn.execute("DELETE FROM signals WHERE date=? AND sym=?", (scan_date, s))   # quét lại cùng ngày
             xs = sig.build(s, r, prev, s in wl)
             if s in held:      # R chỉ có ~420 ngày, lệnh có thể mua sớm hơn -> lấy đủ lịch sử
-                xs += sig.position_alerts(s, held[s], [b for b in get_ohlcv(conn, s, 4000, refresh=False) if b["d"] <= scan_date], r.get("rs20"))
+                xs += sig.position_alerts(s, held[s], [b for b in get_ohlcv(conn, s, 4000, refresh=False) if b["d"] <= scan_date], r.get("rs20"),
+                                          (lst.get(s) or {}).get("floor") or "UPCOM")
             for x in xs:
                 had = conn.execute("SELECT 1 FROM signals WHERE sym=? AND kind=? AND date<? ORDER BY date DESC LIMIT 1",
                                    (s, x["kind"], scan_date)).fetchone()

@@ -17,6 +17,7 @@ from collections import defaultdict
 
 from .core import signals as sig
 from .core.risk import LIGHT_FACTOR
+from .core.positions import SETTLE
 
 START_CAPITAL = 100.0                  # triệu đồng (chỉ để hiển thị; mọi chỉ số tính theo tỷ lệ)
 SWITCH_COST = 0.0025                   # chi phí mỗi lần mua/bán chỉ số (đổi theo đèn, tái cân bằng, rút/nộp tiền)
@@ -43,6 +44,7 @@ def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=
             continue
         by_entry[t["entry_d"]].append(t)
     cash, held, taken = 1.0, [], []
+    owed = []                                  # tiền bán chờ về: (chỉ số ngày tiền về, số tiền) - T+2 như tiền thật
     equity, invested = [], []
     last_px, in_idx = {}, False
     for k, d in enumerate(dates):
@@ -55,11 +57,14 @@ def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=
                 cash *= 1 - SWITCH_COST
                 in_idx = want
         cost = SWITCH_COST if in_idx else 0.0  # phí rút/nộp tiền giữa chỉ số và lệnh
-        # 1) thoát lệnh tới ngày thoát (lệnh chưa đóng ở cuối dữ liệu giữ nguyên tới hết)
+        # 0) tiền bán đã về (T+2 sau ngày bán) mới dùng được để mua lệnh mới
+        cash += sum(a for j, a in owed if j <= k)
+        owed = [(j, a) for j, a in owed if j > k]
+        # 1) thoát lệnh tới ngày thoát (lệnh chưa đóng ở cuối dữ liệu giữ nguyên tới hết); tiền về sau SETTLE phiên
         keep = []
         for h in held:
             if h["t"]["exit_d"] <= d and not h["t"]["open"]:
-                cash += h["alloc"] * (1 + h["t"]["ret"] / 100) * (1 - cost)
+                owed.append((k + SETTLE, h["alloc"] * (1 + h["t"]["ret"] / 100) * (1 - cost)))
             else:
                 keep.append(h)
         held = keep
@@ -68,7 +73,8 @@ def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=
             px = closes.get(h["t"]["sym"], {}).get(d) or last_px.get(h["t"]["sym"]) or h["t"]["entry"]
             last_px[h["t"]["sym"]] = px
             return h["alloc"] * px / h["t"]["entry"]
-        eq = cash + sum(mark(h) for h in held)
+        pend = sum(a for _, a in owed)          # tiền đang về: vẫn là tài sản, chỉ chưa dùng để mua được
+        eq = cash + pend + sum(mark(h) for h in held)
         # 2) vào lệnh mới trong ngày: ưu tiên điểm sẵn sàng cao
         for t in sorted(by_entry.get(d, []), key=lambda t: -(t.get("ready") or 0)):
             if len(held) >= max_pos:
@@ -85,8 +91,8 @@ def simulate(trades, dates, closes, risk_pct=1.0, max_pos=6, max_heat=6.0, idle=
             held.append(dict(t=t, alloc=alloc, risk=risk))
             taken.append(t)
         value = sum(mark(h) for h in held)
-        equity.append(cash + value)
-        invested.append((value + (cash if in_idx else 0)) / (cash + value) if cash + value > 0 else 0)
+        equity.append(cash + pend + value)
+        invested.append((value + (cash if in_idx else 0)) / (cash + pend + value) if cash + pend + value > 0 else 0)
     return equity, invested, taken
 
 

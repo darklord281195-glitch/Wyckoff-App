@@ -51,11 +51,12 @@ def test_backtest_does_not_peek(monkeypatch):
     monkeypatch.setattr(signals, "READY_BUY", 0)                   # mở hết bộ lọc điểm để có đủ lệnh mà so
     IDX = load("VNINDEX")
     key = lambda t: (t["sig_d"], t["entry_d"], t["entry"], t["exit_d"], t["R"])
-    for s in ("CTS", "DIG"):                                       # hai mã có lệnh đã đóng trước 40 phiên cuối
+    # CTS có lệnh đã đóng trước 40 phiên cuối; DIG từng có (mua ngay ngày Spring) - từ 12/2026 chỉ mua ở lần Test
+    for s in ("CTS", "DIG"):
         R = load(s)
         full, cut = run_symbol(s, R, IDX), run_symbol(s, R[:-40], IDX)
         closed = {key(t) for t in cut if not t["open"]}
-        assert closed and closed <= {key(t) for t in full}, s
+        assert (closed or s != "CTS") and closed <= {key(t) for t in full}, s
         for t in full:
             assert t["sig_d"] < t["entry_d"] <= t["exit_d"] and t["entry"] >= t["stop"], t
 

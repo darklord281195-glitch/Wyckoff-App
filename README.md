@@ -45,7 +45,7 @@ Log mỗi lần quét: `logs\scan-YYYYMMDD.log`.
 - dữ liệu giá: nến VNINDEX mới nhất, các mã thanh khoản chưa có phiên đó; số mã lỗi tải trong lần quét cuối;
 - **nguồn dữ liệu**: khi VNDirect lỗi hết lượt thử, app lấy nến ngày từ **DNSE** (cùng đơn vị giá). Chỉ dùng để **nối thêm phiên mới**: các phiên trùng phải khớp giá đóng cửa trong DB (lệch ≤ 0,5%, tránh trộn giá đã/chưa điều chỉnh), KL quy đổi theo tỷ lệ các phiên trùng (VNINDEX của DNSE tính KL cao hơn ~30%); không bao giờ tải lại toàn bộ lịch sử từ DNSE. Tin Telegram cuối ngày ghi rõ mã nào phải dùng nguồn dự phòng;
 - khối ngoại, BCTC, bản sao lưu mới nhất, Telegram đã cấu hình chưa;
-- task Windows "Wyckoff Scanner / Intraday / Weekly Review / Watchdog" (lần chạy cuối, mã kết quả, lần chạy tới; đọc bằng PowerShell nên không phụ thuộc ngôn ngữ Windows), báo cáo xem lại tuần, hôm nay đã tự mua thử nghiệm chưa.
+- task Windows "Wyckoff Scanner / Intraday / Weekly Review / Monthly Review / Watchdog" (lần chạy cuối, mã kết quả, lần chạy tới; đọc bằng PowerShell nên không phụ thuộc ngôn ngữ Windows), báo cáo xem lại tuần, hôm nay đã tự mua thử nghiệm chưa.
 - Mỗi lần quét / tự mua / sao lưu được ghi vào bảng `job_runs` (cả lần lỗi). Task **"Wyckoff Watchdog"** (16:30 thứ 2–6) chạy `health --notify`: có mục ⛔ thì gửi Telegram, tối đa 1 lần/ngày. Chỉ đăng ký task trên máy chạy quét.
 
 **Xem lại phiên cũ.** Mỗi lần quét lưu kết quả theo ngày phiên (ngày của nến VNINDEX cuối, không phải ngày bấm quét).
@@ -59,14 +59,14 @@ Log mỗi lần quét: `logs\scan-YYYYMMDD.log`.
 | Tín hiệu | Điều kiện (rút gọn) |
 |---|---|
 | ✅ LPS | Đã có SOS, giá lùi về quanh trần cũ (−6% đến +25%), KL nhịp lùi < 0,8 lần nhịp lên, KL hôm nay < TB20, đáy LPS đã giữ ≥ 2 phiên (`LPS_HOLD`) |
-| 🚀 SOS mới | Hôm nay đóng cửa trên trần AR với KL ≥ 1,5 lần TB20 |
-| 🌱 Spring/ST | Hôm nay thủng đáy SC rồi đóng lại trên đáy (KL < TB20), hoặc chạm trong 2% quanh đáy với KL < 0,7 lần TB20 |
+| 🚀 SOS mới | Hôm nay đóng cửa trên trần AR với KL ≥ 1,5 lần TB20, hoặc đóng cửa giá trần (KL thấp vì hết người bán). Kèm cảnh báo *SOS yếu* nếu đóng cửa nửa dưới phiên (râu trên dài) hoặc biên độ < 0,8 lần TB 20 phiên (nỗ lực không kết quả); chỉ cảnh báo vì backtest lọc bỏ SOS yếu không giúp |
+| 🌱 Spring/Test | Hôm nay là **lần test thứ 2** (Test) sau Spring/ST: đáy Spring/ST cách 3–15 phiên, sau đó đã bật ≥ 5% có phiên tăng KL ≥ TB20, nay lùi lại với đáy cao hơn, KL dưới TB20 **và dưới KL của Spring/ST**, đóng cửa nửa trên phiên. Không báo ngay ngày Spring/ST |
 | 👀 D sớm | Bật ≥ 12% từ Spring/ST lên sát trần, KL ngày tăng > ngày giảm |
 | ⚠️ / ⛔ | Mã đang ở Pha D hoặc trong watchlist rời Pha D, hoặc thủng mốc hỏng |
 | ⛔ 💰 ⏱ 🔼 | Việc cần làm với lệnh đang giữ (xem *Danh mục*): cắt lỗ, chốt lời, hết thời gian, dời cắt lỗ. Luôn xếp đầu tin nhắn |
-| 🔻 UTAD | Mã đang giữ/theo dõi: hôm nay vượt đỉnh BC rồi đóng cửa lại dưới đỉnh (dấu hiệu phân phối) → cân nhắc siết cắt lỗ |
+| 🔻 UTAD | Mã đang giữ/theo dõi: hôm nay giá đóng cửa lại dưới đỉnh BC sau khi vượt đỉnh (có thể đã đóng cửa trên đỉnh 1–4 phiên), ít nhất 15 phiên sau AR và sau một ST (Pha C; sớm hơn là UT của Pha B, không báo) → cân nhắc siết cắt lỗ |
 
-**Phân phối** (`wyckoff.distribution`): BC = đỉnh cục bộ sớm nhất trong 5% dưới đỉnh cao nhất, sau đợt tăng ≥ 30%; AR = đáy nhịp giảm sau BC; ST/UTAD quanh đỉnh; SOW = đóng cửa thủng đáy AR với KL ≥ 1,5 lần TB20; LPSY = nhịp hồi sau SOW không vượt lại đáy AR. Hiện trên biểu đồ (mũi tên đỏ) và trang mã; bỏ qua nếu giá đã tạo vùng tích lũy mới sau đó. Kiểm chứng 2019–2026 (lợi nhuận 10 phiên sau so với trung bình mọi phiên): UTAD kém 0,5–0,9 điểm % ở cả hai giai đoạn, SOW/LPSY không khác trung bình, nên chỉ UTAD được báo.
+**Phân phối** (`wyckoff.distribution`): PSY = đỉnh KL lớn trong 30 phiên trước BC; BC = đỉnh cục bộ sớm nhất trong 5% dưới đỉnh cao nhất, sau đợt tăng ≥ 30%; AR = đáy thấp nhất 30 phiên sau BC; ST quanh đỉnh; UT/UTAD = vượt đỉnh rồi đóng cửa lại dưới trong 5 phiên (giữ trên đỉnh +2% 5 phiên liền mới coi là tăng tiếp và bỏ vùng); Ice = đáy Pha B cao nhất trong 8% trên đáy AR; SOW = đóng cửa thủng đáy AR với KL ≥ 1,5 lần TB20; LPSY = nhịp hồi sau SOW không vượt lại đáy AR. Hiện trên biểu đồ (mũi tên đỏ) và trang mã; bỏ qua nếu giá đã tạo vùng tích lũy mới sau đó. Kiểm chứng 2019–2026 (lợi nhuận 10 phiên sau so với trung bình mọi phiên): UTAD kém 0,5–0,9 điểm % ở cả hai giai đoạn, SOW/LPSY không khác trung bình, nên chỉ UTAD được báo.
 
 Chỉ báo tín hiệu mua cho mã thỏa cả ba điều kiện:
 - thanh khoản ≥ `MIN_LIQ_BIL` (mặc định 10 tỷ/ngày)
@@ -76,6 +76,19 @@ Chỉ báo tín hiệu mua cho mã thỏa cả ba điều kiện:
 **Ẩn tín hiệu mua theo màu đèn** (`signals.HIDE`): đèn đỏ ẩn mọi tín hiệu mua; đèn vàng ẩn LPS và D sớm. Tin nhắn chỉ liệt kê tên mã bị ẩn. Luật được chọn trên backtest 2019–2023 và kiểm tra lại trên 2024–2026: tổng R của 2024–26 từ −19 lên +5 (R TB −0,04 → +0,01). Cảnh báo và việc với danh mục vẫn báo bình thường.
 
 Mã đóng cửa dưới đáy vùng (SC) gắn nhãn **Dưới hỗ trợ** và không có kế hoạch mua cho tới khi đóng cửa trở lại trên hỗ trợ (Spring).
+
+Không báo mua khi: hôm nay đóng cửa **giá sàn**; mã đang trong vùng **phân phối** đã rõ (UTAD/SOW/LPSY/Markdown). Vùng đi ngang ngay sau đợt tăng ≥ 30% mà chưa rõ tích lũy hay phân phối vẫn báo (chỉ ghi chú trên web): chặn nhóm này làm backtest kém đi ở cả hai giai đoạn.
+
+**Nhận diện tích lũy** (`wyckoff.analyse`):
+- PS = đáy KL lớn trong 30 phiên trước SC. SC = đáy cục bộ sớm nhất trong 8% trên đáy thấp nhất; ghi *cao trào* khi KL hoặc biên độ ≥ 1,5 lần TB20 (không có thì ghi chú "lực bán có thể chưa cạn").
+- AR = đỉnh cao nhất 45 phiên sau SC. Đã thử lấy đỉnh **nhịp hồi đầu tiên** (đúng sách hơn, để cú phá vỡ trong 45 phiên đầu thành SOS chứ không bị gộp vào trần): backtest kém đi ở cả hai giai đoạn, vì phá vỡ khi Pha B còn quá ngắn (Nhân chưa đủ) phần lớn là phá vỡ giả. Nên cửa sổ 45 phiên được giữ như bộ lọc "Nhân tối thiểu"; cú phá vỡ bị gộp được gắn sự kiện **Phá vỡ sớm** và ghi chú trên trang mã.
+- ST ghi kèm KL so với SC (`vsc`); chỉ ST có KL thấp hơn SC mới mở Pha B. UT = vượt trần rồi đóng cửa lại dưới trong 5 phiên (Pha B). Creek = đỉnh hồi cao nhất trong 8% dưới trần (vẽ đường chấm trên biểu đồ).
+- Spring ghi độ sâu và loại: 3 = thủng ≤ 3%, KL thấp; 1 = thủng > 7% hoặc KL ≥ 1,5 lần TB20; 2 = ở giữa. Test = lần test thứ 2 sau Spring/ST (như tín hiệu 🌱). Spring cũ hơn 40 phiên mà chưa có SOS thì không còn tính là Pha C.
+- Phiên cuối được đọc nỗ lực – kết quả: *Sàn*, *Trần*, *Nỗ lực không kết quả*, *Không cung*, *Không cầu* (ghi trong phần sơ đồ của trang mã).
+
+**Biên độ trần/sàn** (`core/limits.py`, HOSE ±7%, HNX ±10%, UPCoM ±15% so với giá đóng cửa phiên trước): phiên đóng cửa giá sàn có KL thấp vì hết người mua, không phải cạn cung, nên không bao giờ được đọc là ST/Test KL thấp; được tính là phiên bán mạnh (chặn mua, chờ 2 phiên lùi KL thấp) và là dấu hiệu cung ("Chốt lời?"). Phiên đóng cửa giá trần được tính là SOS dù KL thấp (hết người bán). Backtest và cảnh báo danh mục: phiên sàn trắng (cả phiên đứng giá sàn) không bán được, lệnh bán dời sang phiên sau; phiên trần trắng không mua được.
+
+**KL điều chỉnh theo chia cổ phiếu** (`core/corpact.py`): VNDirect trả giá đã điều chỉnh nhưng KL thì chưa (kiểm tra 99 đợt chia ≥ 20%: KL trung vị sau ngày GDKHQ cao hơn trước 22%, ngày ngẫu nhiên ~0%). App tải sự kiện cổ tức cổ phiếu/thưởng (STOCKDIV, KINDDIV) từ VNDirect mỗi tuần và khi giá điều chỉnh đổi, rồi nhân KL các phiên trước ngày GDKHQ với (1 + tỷ lệ) lúc đọc dữ liệu. KL lưu trong DB vẫn là KL gốc. Phát hành quyền mua chưa tính.
 
 **Đèn VNINDEX** lấy màu thận trọng nhất trong ba cách:
 - xu hướng: đỏ khi dưới MA200 và MA50 < MA200; xanh khi trên MA50 và MA50 > MA200
@@ -159,6 +172,7 @@ Tin Telegram lúc 15:30 có mục "Sổ thử nghiệm" liệt kê các lệnh v
   - Nút **Cập nhật giá trong phiên**: tải giá đang khớp cho các lệnh đang giữ (`/api/paper?live=1`), cột Giá mới nhất ghi "trong phiên". Lãi/lỗ và R là tạm tính; luật bán (cắt lỗ, T1/T2) vẫn chỉ chạy theo nến đã đóng cửa.
   - Khối **Điều kiện nào giúp thắng?**: các biến thể bỏ / thêm từng điều kiện của backtest đó, kèm kết luận.
 - Xem trên terminal: `.venv\Scripts\python -m app.core.paper`.
+- **Review hàng tháng (07:30 ngày 1, task "Wyckoff Monthly Review"):** `scripts\monthly-review.bat` chạy lại backtest tín hiệu, backtest danh mục, `app.setup_bt` và kiểm tra sức khỏe (khoảng 10 phút; backtest chạy đủ mã nên thống kê trên trang mã và trang Kết quả cũng được cập nhật), gom sổ thử nghiệm, các lần chạy lỗi và commit trong tháng (`app.monthly`). Sau đó Claude Code ở chế độ chỉ đọc làm theo `scripts\monthly-review.md`: đối chiếu kế hoạch tháng trước, so số liệu với tháng trước, rà logic Wyckoff/code, rồi ghi **kế hoạch P1, P2…** vào `logs\monthly-plan-YYYYMM.md` và gửi tóm tắt Telegram. Không tự sửa gì. **Duyệt:** mở Claude Code trong thư mục app, gõ `duyệt kế hoạch tháng MM/YYYY: P1, P3` (hoặc `tất cả`). Thay đổi luật chỉ được giữ khi backtest tốt hơn ở cả 2019–23 lẫn 2024–26. Chạy tay: `scripts\monthly-review.bat`. Đăng ký: `register-task.ps1`.
 - **Xem lại hằng tuần (16:00 thứ 6):** `scripts\weekly-review.bat` chạy lại `app.rank_bt` và `app.setup_bt` (khoảng 5 phút), rồi chạy Claude Code ở chế độ chỉ đọc. Claude đọc sổ thử nghiệm (`app.core.paper --review`, có cả backtest cùng luật), luật mua và skill, rồi ghi `logs\review-YYYYMMDD.md` (lệnh thua và dấu hiệu bị bỏ qua, lệnh thắng, giả thuyết sửa luật) và gửi tóm tắt Telegram. Claude không tự sửa luật. Báo cáo tách 2 loại phát hiện:
   - **Lỗi lệch so với luật skill**: sửa được ngay, sau khi bạn duyệt.
   - **Đổi luật**: bằng chứng chính là backtest cùng luật. Biến thể nào tốt hơn "Đủ luật" ≥ 0,1R ở cả 2019–23 lẫn 2024–26 (mỗi giai đoạn ≥ 100 lệnh) thì được đề xuất ngay. Sổ thử nghiệm dùng để kiểm thực tế có giống backtest không: kết luận cho cả sổ cần ≥ 50 lệnh đã đóng, so giữa các nhóm cần ≥ 100 lệnh đã đóng (mỗi nhóm ≥ 30 lệnh).
@@ -289,7 +303,9 @@ Cách chạy:
 - Lệnh mua khớp theo vùng vào trong tối đa 10 phiên:
   - kế hoạch Phá trần: khớp ở giá đóng cửa của phiên đóng cửa trong vùng với KL ≥ 1,5 lần TB20
   - các kế hoạch khác: lệnh giới hạn ở cận trên vùng
-- Lệnh bán theo đúng luật của Danh mục.
+- Lệnh bán theo đúng luật của Danh mục (có T+2; phiên sàn trắng không bán được, dời sang phiên sau). Phiên trần trắng không khớp lệnh mua.
+- Phân tích dùng sàn của mã (bước giá, biên độ trần/sàn) như bộ quét hằng ngày; KL đã điều chỉnh theo chia cổ phiếu.
+- Backtest danh mục (`--portfolio`): tiền bán về sau T+2 mới dùng được để mua lệnh mới.
 - Phí: 0,15% mỗi chiều, bán thêm thuế 0,1%.
 - Trượt giá mỗi chiều (mua cao hơn, bán thấp hơn giá lý thuyết), mặc định **tự tính theo từng lệnh** (`core/costs.slip_for`):
   - nửa bước giá / giá: giá khớp trong dữ liệu nằm giữa giá chào mua và chào bán, mua hay bán đều mất khoảng nửa chênh lệch (tối thiểu 1 bước). Mã giá thấp hoặc sàn HNX/UPCoM (bước 100đ) chịu nhiều hơn: ở giá 12.000 là 0,42% mỗi chiều;

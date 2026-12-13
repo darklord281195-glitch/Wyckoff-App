@@ -18,7 +18,7 @@ export type Analysis = {
   d: string; c: number; chg: number; v: number; vx: number | null; ma20: number; ma50: number; ma200: number | null;
   liq: number; pos52: number; rs5?: number | null; rs20?: number | null; rs60?: number | null;
   tag: string; stage: string; extra?: string; weak_drop?: boolean; drop?: number; dist?: number;
-  range: { start: string; sup: number; res: number; sc_d: string; ar_d: string } | null;
+  range: { start: string; sup: number; res: number; creek?: number; sc_d: string; ar_d: string } | null;
   sos?: { d: string; v: number; vx: number | null } | null;
   events: WEvent[]; levels: Levels | Record<string, never>;
   /** vùng phân phối gần nhất (BC–AR) và các mốc BC/AR/ST/UTAD/SOW/LPSY; null nếu không có */
@@ -134,6 +134,22 @@ export type SymbolData = {
   /** tỷ lệ kịch bản lịch sử của loại kế hoạch hiện tại theo đèn ('*' = mọi đèn); light = đèn phiên đang xem */
   scenario_stats?: { light: string | null; rows: ScenarioStat[] };
   fundamentals: Fundamentals | null;
+  /** chỉ VNINDEX: đánh giá thị trường tại phiên quét đang xem (null nếu phiên đó chưa quét) */
+  market_review?: MarketReview | null;
+};
+/** Đánh giá VNINDEX (backend core/market.py market_review). gap: % VNINDEX còn cách mốc (dương = phải tăng). */
+export type ReviewCheck = { label: string; ok: boolean; now: string; gap: number | null; short: string | null };
+export type ReviewStep = { text: string; level: number; gap: number };
+export type ReviewSector = { name: string; n: number; rs20: number; pct_d: number };
+export type MarketReview = {
+  date: string; c: number; light: string; action: string; head: string; note: string | null;
+  checks: { yellow: ReviewCheck[]; green: ReviewCheck[] };
+  structure: { sup: number; res: number; start: string; pos: number | null; floor: number; floor_k: string; floor_d: string;
+    lh: number[]; extra: string | null } | null;
+  up: ReviewStep[]; down: ReviewStep[];
+  breadth: { now: number | null; d5: number | null; d20: number | null; trend: string | null; hist: { d: string; b: number | null }[] };
+  vol: { v: number | null; vx: number | null; avg20: number };
+  strong: ReviewSector[]; weak: ReviewSector[];
 };
 /** Tỷ lệ trên các lệnh backtest đã khớp vùng vào và đã đóng: up = chạm T1, down = cắt lỗ khi chưa tới T1,
  *  flat = hết `horizon` phiên chưa tới T1 (%); *_days = số phiên TB từ lúc khớp; avg_r/ci_*: R TB sau phí + trượt giá, KTC95%.

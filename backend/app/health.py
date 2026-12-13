@@ -14,7 +14,7 @@ from . import notify
 VN = dt.timezone(dt.timedelta(hours=7))
 SCAN_DONE = dt.time(16, 0)        # task quét 15:30, thử lại tối đa tới ~15:50: sau 16:00 phiên hôm nay phải có kết quả
 AUTO_DONE = dt.time(14, 35)       # tự mua thử nghiệm chạy 14:10–14:29
-TASKS = ("Wyckoff Scanner", "Wyckoff Intraday", "Wyckoff Weekly Review", "Wyckoff Watchdog")
+TASKS = ("Wyckoff Scanner", "Wyckoff Intraday", "Wyckoff Weekly Review", "Wyckoff Monthly Review", "Wyckoff Watchdog")
 TASK_OK = {0: "chạy xong", 267009: "đang chạy", 267011: "chưa chạy lần nào"}   # mã LastTaskResult của Task Scheduler
 BACKUP_DIR = ROOT / "backups"
 LEVELS = ("ok", "warn", "error")
@@ -166,6 +166,11 @@ def status(conn, now: dt.datetime | None = None, tasks=windows_tasks) -> dict:
             r_age = (time.time() - reviews[-1].stat().st_mtime) / 86400 if reviews else None
             add("review", "Xem lại sổ thử nghiệm hằng tuần", "ok" if r_age is not None and r_age <= 8 else "warn",
                 f"{reviews[-1].name} ({r_age:.0f} ngày trước)" if reviews else "chưa có báo cáo nào")
+        if t and "Wyckoff Monthly Review" in t:
+            plans = sorted(LOG_DIR.glob("monthly-plan-*.md")) if LOG_DIR.exists() else []
+            p_age = (time.time() - plans[-1].stat().st_mtime) / 86400 if plans else None
+            add("monthly", "Review hàng tháng (kế hoạch chờ duyệt)", "ok" if p_age is None or p_age <= 32 else "warn",
+                f"{plans[-1].name} ({p_age:.0f} ngày trước)" if plans else "chưa tới lần chạy đầu (07:30 ngày 1 hàng tháng)")
         if t and "Wyckoff Intraday" in t and now.weekday() < 5 and now.time() >= AUTO_DONE and exp == now.date().isoformat():
             ran = conn.execute("SELECT count(*), sum(status='error') FROM job_runs WHERE job='auto_buy' AND started>=?",
                                (now.date().isoformat(),)).fetchone()

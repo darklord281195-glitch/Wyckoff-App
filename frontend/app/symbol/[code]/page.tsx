@@ -11,6 +11,7 @@ import FundamentalsCard from "@/components/FundamentalsCard";
 import SymbolSearch from "@/components/SymbolSearch";
 import PreBuyCheck from "@/components/PreBuyCheck";
 import TradesCard from "@/components/TradesCard";
+import MarketReviewCard from "@/components/MarketReviewCard";
 import WyckoffSchematic, { WYCKOFF_NOTES, DIST_NOTES } from "@/components/WyckoffSchematic";
 
 const STAGE_HINT: Record<string, string> = {
@@ -97,6 +98,8 @@ export default function SymbolPage({ params }: { params: Promise<{ code: string 
 
       <section className="card"><WyckoffChart sym={d.sym} data={d.ohlcv} analysis={a} unit={u} stats={d.plan_stats}
         sel={at ? { from: start ?? at, to: at } : null} onRange={(f, t) => pick(t, f)} /></section>
+
+      {d.market_review && <MarketReviewCard r={d.market_review} />}
 
       {u === "k" && <FundamentalsCard f={d.fundamentals ?? null} at={at} />}
 

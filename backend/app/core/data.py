@@ -6,6 +6,7 @@ lỗi, và chỉ để NỐI THÊM phiên mới: các phiên trùng phải khớ
 phiên trùng (VNINDEX của DNSE tính KL khác ~30%). Không bao giờ tải lại toàn bộ lịch sử từ nguồn dự phòng.
 """
 import json, time, datetime as dt, urllib.request
+from . import corpact
 
 API = "https://dchart-api.vndirect.com.vn/dchart/history?resolution={r}&symbol={s}&from={f}&to={t}"
 FALLBACK_API = "https://services.entrade.com.vn/chart-api/v2/ohlcs/{kind}?from={f}&to={t}&symbol={s}&resolution=1D"
@@ -127,7 +128,7 @@ def sync_many(conn, syms: list[str], days: int = 500, workers: int = 6, on_error
     for s in syms:
         last = None if full else conn.execute("SELECT max(d) FROM ohlcv WHERE sym=?", (s,)).fetchone()[0]
         plan[s] = (last, days if last is None else (today - dt.date.fromisoformat(last)).days + 7)
-    errors = []
+    errors, adjusted = [], []
 
     def job(s):
         time.sleep(0.05)
@@ -150,9 +151,12 @@ def sync_many(conn, syms: list[str], days: int = 500, workers: int = 6, on_error
                 if old and abs(old[0] - rows[0]["c"]) / max(old[0], 1e-9) > 0.005:   # giá điều chỉnh đổi
                     conn.execute("DELETE FROM ohlcv WHERE sym=?", (s,))
                     rows = fetch_remote(s, days)
+                    adjusted.append(s)
             conn.executemany("INSERT OR REPLACE INTO ohlcv(sym,d,o,h,l,c,v) VALUES (?,?,?,?,?,?,?)",
                              [(s, r["d"], r["o"], r["h"], r["l"], r["c"], r["v"]) for r in rows])
     conn.commit()
+    if adjusted:                     # vừa có cổ tức/chia tách: tải lại sự kiện để điều chỉnh KL đúng ngay
+        corpact.sync(conn, adjusted, force=True)
     return errors
 
 
@@ -172,9 +176,14 @@ def get_ohlcv(conn, sym: str, days: int = 500, refresh: bool = True) -> list[dic
             if old and abs(old[0] - rows[0]["c"]) / max(old[0], 1e-9) > 0.005:
                 conn.execute("DELETE FROM ohlcv WHERE sym=?", (sym,))
                 rows = fetch_remote(sym, days)
+                try:
+                    corpact.sync(conn, [sym], force=True)
+                except Exception:
+                    pass
         conn.executemany("INSERT OR REPLACE INTO ohlcv(sym,d,o,h,l,c,v) VALUES (?,?,?,?,?,?,?)",
                          [(sym, r["d"], r["o"], r["h"], r["l"], r["c"], r["v"]) for r in rows])
         conn.commit()
     since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
     cur = conn.execute("SELECT d,o,h,l,c,v FROM ohlcv WHERE sym=? AND d>=? ORDER BY d", (sym, since))
-    return [dict(r) for r in cur.fetchall()]
+    # KL trong DB là KL gốc; điều chỉnh theo cổ tức cổ phiếu/thưởng lúc đọc (core/corpact.py)
+    return corpact.adjust([dict(r) for r in cur.fetchall()], corpact.factors(conn, sym))

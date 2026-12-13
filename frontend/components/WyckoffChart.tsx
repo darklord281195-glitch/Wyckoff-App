@@ -521,6 +521,10 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
       }).setData(days.map((time) => ({ time, value: rg.res })));
       chart.addLineSeries({ ...line, color: accent, title: "Đáy vùng (SC)" })
         .setData(days.map((time) => ({ time, value: rg.sup })));
+      // Creek: đường kháng cự của các đỉnh hồi trong vùng (thấp hơn trần AR); chỉ vẽ khi khác trần rõ
+      if (rg.creek && rg.creek < rg.res * 0.99)
+        chart.addLineSeries({ lineWidth: 1, lineStyle: LineStyle.Dotted, priceLineVisible: false, crosshairMarkerVisible: false,
+          color: accent, title: "Creek" }).setData(days.map((time) => ({ time, value: rg.creek! })));
       const p = analysis.plan;
       if (p && unit === "k") {
         const green = css("--green"), purple = "#8b5cf6";
@@ -544,7 +548,7 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
       }));
     // mốc phân phối (màu đỏ); bỏ AR/ST để không lẫn với mốc tích lũy cùng tên
     (analysis?.distrib?.events ?? [])
-      .filter((e) => has.has(k(e.d)) && ["BC", "UTAD", "SOW", "LPSY"].includes(e.k))
+      .filter((e) => has.has(k(e.d)) && ["PSY", "BC", "UT", "UTAD", "SOW", "LPSY"].includes(e.k))
       .forEach((e) => markers.push({
         time: T(k(e.d)), position: e.pos === "high" ? "aboveBar" : "belowBar",
         color: down, shape: e.pos === "high" ? "arrowDown" : "arrowUp", text: e.k,
