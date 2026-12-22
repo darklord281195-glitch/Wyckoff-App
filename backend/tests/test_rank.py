@@ -191,8 +191,8 @@ def test_rank_and_daily_changes(tmp_path, monkeypatch):
     assert rank.in_top(conn, ds[-1], 2, last=3)[1] == 3
 
 
-def test_old_formula_in_parallel(tmp_path, monkeypatch):
-    """Công thức cũ 3 mục chạy song song: bảng riêng, snapshot riêng, có trong daily_top / API / kiểm chứng."""
+def test_old_formula_kept_as_control(tmp_path, monkeypatch):
+    """Công thức cũ 3 mục chạy ngầm để đối chứng: vẫn lưu snapshot và xem được qua API, không có trong top / tin Telegram."""
     conn = _db(tmp_path)
     ds = _days(conn)[-3:]
     _scan(conn, monkeypatch, ds)
@@ -206,13 +206,12 @@ def test_old_formula_in_parallel(tmp_path, monkeypatch):
         rank.save_daily(conn, d, None)
     top = rank.daily_top(conn, ds[-1], None, n=3)
     assert conn.execute("SELECT count(*) FROM rank_daily_ref WHERE date=?", (ds[-1],)).fetchone()[0] == len(rows)
-    assert all(x["eligible"] for x in top["old"]["rows"]) and len(top["old"]["rows"]) <= 3
+    assert "old" not in top and "both" not in top
     assert top["rows"] and not any(x["excluded"] for x in top["rows"])                      # mặc định: mọi mã được xếp
     snap = {s: (su, pool) for s, su, pool in conn.execute("SELECT sym, setup, pool FROM rank_daily WHERE date=?", (ds[-1],))}
     assert all((x["setup"], int(not x["excluded"])) == snap[x["sym"]] for x in rows if x["total"] is not None)
     assert rank.positions(conn, ds[-1], 0, setups=set(rank.SETUPS)) == \
         rank.positions_of(rank.rank(conn, ds[-1], 0), setups=set(rank.SETUPS))
-    assert set(top["both"]) <= {x["sym"] for x in top["rows"]} & {x["sym"] for x in top["old"]["rows"]}
     pos = rank.positions(conn, ds[-1], 0, True, formula="old")
     assert pos == rank.positions_of(rank.view(rank.rank(conn, ds[-1], 0), "old"), True)
     assert rank.in_top(conn, ds[-1], 3, formula="old", eligible_only=True)[1] == len(ds)
@@ -222,16 +221,16 @@ def test_old_formula_in_parallel(tmp_path, monkeypatch):
     c = TestClient(api.app)
     j = c.get(f"/api/top?date={ds[-1]}&min_liq=0&formula=old").json()
     assert j["formula"] == "old" and j["only"] is True and all(x["eligible"] for x in j["rows"])
-    assert all(x["total"] == x["ref_total"] for x in j["rows"]) and isinstance(j["both"], list)
-    assert c.get(f"/api/top?date={ds[-1]}&min_liq=0").json()["only"] is False
+    assert all(x["total"] == x["ref_total"] for x in j["rows"])
+    jn = c.get(f"/api/top?date={ds[-1]}&min_liq=0").json()
+    assert jn["formula"] == "new" and jn["only"] is False
+    assert all(x["ref_total"] is not None and x["pillars"]["wyckoff"]["items"] for x in jn["rows"])   # chi tiết 3 mục cũ
     js = c.get(f"/api/top?date={ds[-1]}&min_liq=0&setup=spring,near,sos,lps,xyz").json()
     assert js["setup"] == ["lps", "near", "sos", "spring"] and all(x["setup"] for x in js["rows"])
     assert set(js["n_setup"]) == set(rank.SETUPS)
     # tin Telegram
-    msg = scan.format_message(ds[-1], dict(c=1700, chg=0.1, light="green", text="x"), [], {}, [],
-                              top=dict(rows=[dict(sym="A", total=70)], dropped=[], both=["A"],
-                                       old=dict(rows=[dict(sym="A", total=80), dict(sym="B", total=75, new=True)])))
-    assert "Công thức cũ (3 mục): A 80 · B 75 🆕" in msg and "Cả hai cùng chọn: A" in msg
+    msg = scan.format_message(ds[-1], dict(c=1700, chg=0.1, light="green", text="x"), [], {}, [], top=top)
+    assert "🏆 Top" in msg and "Công thức cũ" not in msg and "Cả hai cùng chọn" not in msg
 
 
 def test_setups():

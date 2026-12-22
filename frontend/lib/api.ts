@@ -186,8 +186,8 @@ export type TopResp = {
   date: string; light: "green" | "yellow" | "red" | "?"; light_text: string; min_liq: number;
   factors: { key: string; label: string }[]; exclude: string[];
   n_liquid: number; n_pool: number; n_eligible: number; compare: { vs: "prev" | "week"; date: string | null }; rows: TopRow[];
-  /** formula: công thức đang xem (old = 3 mục cũ chạy song song); only: chỉ mã có điểm mua; both: mã có trong top của cả hai */
-  formula: "new" | "old"; only: boolean; both: string[];
+  /** formula: trang luôn dùng "new" ("old" = 3 mục cũ, đối chứng, chỉ xem qua API); only: chỉ mã có điểm mua */
+  formula: "new" | "old"; only: boolean;
   /** bộ lọc điểm vào: tên các loại, loại đang lọc, số mã mỗi loại */
   setups: Record<string, string>; setup: string[]; n_setup: Record<string, number>;
   dropped: { sym: string; prev_pos: number; pos?: number; total?: number; reason?: string }[];

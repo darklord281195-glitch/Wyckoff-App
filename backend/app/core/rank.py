@@ -8,8 +8,9 @@ thanh khoản trừ nhóm EXCLUDE_TAGS được xếp phần trăm theo 3 thành
 Kiểm chứng (top 10 so với TB mọi mã đủ thanh khoản, 20 phiên): 2019–23 +1,17%, 2024–26 +1,46%; công thức 3 mục cũ
 −0,32% / +1,28%. RSI/MACD/khối ngoại đổi chiều giữa hai giai đoạn nên không tính điểm.
 
-Công thức cũ 3 mục (Wyckoff · Kỹ thuật & Cơ bản · Dòng tiền, 1/3 mỗi mục; ref_total) vẫn chạy song song để so: có bảng
-xếp hạng riêng (formula="old", chỉ mã có điểm mua như trước), snapshot rank_daily_ref và kiểm chứng rank_bt_ref.
+Công thức cũ 3 mục (Wyckoff · Kỹ thuật & Cơ bản · Dòng tiền, 1/3 mỗi mục; ref_total) chạy ngầm để đối chứng: vẫn lưu
+snapshot rank_daily_ref mỗi phiên và kiểm chứng rank_bt_ref, xem được qua API (formula="old", chỉ mã có điểm mua). Trang và
+tin Telegram chỉ có bảng mới; không gộp hai công thức (người dùng duyệt 22/12/2026, số liệu ở README, mục Top 10).
 Mỗi mục trả dict(score, items); mỗi item dict(key, label, text, pts, max, tone), tone ∈ good / warn / bad / info.
 
 Đây là bảng xếp hạng để tham khảo, KHÔNG phải luật mua: không đổi tín hiệu, luật ẩn theo đèn hay tự mua thử nghiệm.
@@ -522,20 +523,13 @@ def in_top(conn, d: str, n: int = 10, last: int = 20, formula: str = "new", elig
 
 
 def daily_top(conn, d: str, light: str | None, n: int = 10) -> dict:
-    """Sau lần quét: lưu snapshot phiên d (cả hai công thức), trả top n công thức mới (cờ new so với
-    phiên trước) + mã rời top; `old` = như vậy cho công thức cũ (chỉ mã có điểm mua); `both` = mã có trong cả hai top n."""
+    """Sau lần quét: lưu snapshot phiên d (cả công thức cũ để đối chứng), trả top n (cờ new so với phiên trước) + mã rời top."""
     rows = save_daily(conn, d, light)
     prev = compare_date(conn, d, "prev")
     su = DEFAULT_SETUPS["new"]
     prev_pos = positions(conn, prev, setups=su) if prev else {}
     dropped = changes(rows, prev_pos, n, setups=su)
-    old = view(rows, "old")
-    old_prev = positions(conn, prev, eligible_only=True, formula="old") if prev else {}
-    old_dropped = changes(old, old_prev, n, eligible_only=True)
-    top_new, top_old = order(rows, False, su)[:n], order(old, True)[:n]
-    olds = {x["sym"] for x in top_old}
-    return dict(date=d, light=light, prev=prev, rows=top_new, dropped=dropped,
-                old=dict(rows=top_old, dropped=old_dropped), both=[x["sym"] for x in top_new if x["sym"] in olds])
+    return dict(date=d, light=light, prev=prev, rows=order(rows, False, su)[:n], dropped=dropped)
 
 
 def light_at(conn, d: str) -> str | None:
