@@ -180,27 +180,29 @@ export default function WyckoffSchematic({ variant, phase }: { variant?: string 
 
   return (
     <div style={{ position: "relative" }}>
-      <div className="tabs" style={{ marginBottom: 8 }}>
+      <div className="tabs" style={{ marginBottom: 14 }}>
         {TABS.map(([t, label]) => (
           <button key={t} className={v === t ? "on" : ""} onClick={() => { setV(t); setOn(null); }}>
-            {label}{mine(t) ? " ●" : ""}</button>
+            {label}{mine(t) && <span style={{ color: "var(--accent)" }}> ●</span>}</button>
         ))}
       </div>
-      <svg viewBox="0 0 900 310" role="img" aria-label={`Sơ đồ mẫu ${S.label} Wyckoff`} style={{ width: "100%", height: "auto", display: "block" }}>
-        {here && <rect x={here[1]} y={0} width={here[2] - here[1]} height={310} fill="var(--accent)" opacity={0.08} />}
+      <div className="schema"><div>
+      <svg viewBox="0 -30 900 340" role="img" aria-label={`Sơ đồ mẫu ${S.label} Wyckoff`} style={{ width: "100%", height: "auto", display: "block" }}>
+        {here && <rect x={here[1]} y={-30} width={here[2] - here[1]} height={340} rx={8} fill="var(--accent)" opacity={0.08} />}
         {PHASES.map(([ph, x0, x1], i) => (
           <g key={ph}>
-            {i > 0 && <line x1={x0} x2={x0} y1={14} y2={300} stroke="var(--grid)" strokeDasharray="4 4" />}
-            <text x={(x0 + x1) / 2} y={14} textAnchor="middle" fontSize={13} fontWeight={here?.[0] === ph ? 800 : 600}
-              fill={here?.[0] === ph ? "var(--accent)" : "var(--muted)"}>Pha {ph}{here?.[0] === ph ? " ◀ đang ở đây" : ""}</text>
+            {i > 0 && <line x1={x0} x2={x0} y1={-6} y2={300} stroke="var(--border)" strokeDasharray="4 4" />}
+            <text x={(x0 + x1) / 2} y={-12} textAnchor="middle" fontSize={13} fontWeight={here?.[0] === ph ? 700 : 600}
+              fill={here?.[0] === ph ? "var(--accent)" : "var(--muted)"}>Pha {ph}{here?.[0] === ph ? ": đang ở đây" : ""}</text>
           </g>
         ))}
         <rect x={S.zone[0]} y={S.top[0]} width={S.zone[1] - S.zone[0]} height={S.bottom[0] - S.top[0]} fill="var(--accent-soft)" />
         <line x1={S.zone[0]} x2={S.zone[1]} y1={S.top[0]} y2={S.top[0]} stroke="var(--down)" strokeDasharray="6 4" />
         <line x1={S.zone[0]} x2={S.zone[1]} y1={S.bottom[0]} y2={S.bottom[0]} stroke="var(--up)" strokeDasharray="6 4" />
-        <text x={S.zone[0] + 5} y={S.top[0] - 6} fontSize={11.5} fill="var(--down)">{S.top[1]}</text>
-        <text x={S.zone[0] + 5} y={S.bottom[0] + 15} fontSize={11.5} fill="var(--up)">{S.bottom[1]}</text>
-        <path d={S.path} fill="none" stroke="var(--fg)" strokeWidth={2} strokeLinejoin="round" />
+        {/* nhãn đặt ở khoảng trống giữa ST và nhịp hồi thứ hai để không đè lên nhãn các mốc */}
+        <text x={305} y={S.top[0] - 6} fontSize={12} fill="var(--down)">{S.top[1]}</text>
+        <text x={305} y={S.bottom[0] + 16} fontSize={12} fill="var(--up)">{S.bottom[1]}</text>
+        <path d={S.path} fill="none" stroke="var(--fg)" strokeWidth={2.2} strokeLinejoin="round" />
         {S.pts.map((x) => (
           <g key={x.k} tabIndex={0} role="button" aria-label={S.notes[x.k].name} style={{ cursor: "pointer", outline: "none" }}
             onMouseEnter={() => setOn(x.k)} onMouseLeave={() => setOn(null)} onFocus={() => setOn(x.k)} onBlur={() => setOn(null)}
@@ -208,15 +210,14 @@ export default function WyckoffSchematic({ variant, phase }: { variant?: string 
             <circle cx={x.x} cy={x.y} r={14} fill="transparent" />
             <circle cx={x.x} cy={x.y} r={on === x.k ? 7 : 5.5} fill={on === x.k ? "var(--accent)" : "var(--surface)"}
               stroke="var(--accent)" strokeWidth={2} />
-            <text x={x.x} y={x.below ? x.y + 22 : x.y - 12} textAnchor="middle" fontSize={12.5} fontWeight={700} fill="var(--accent)">{x.k}</text>
+            <text x={x.x} y={x.below ? x.y + 25 : x.y - 14} textAnchor="middle" fontSize={12.5} fontWeight={700} fill="var(--accent)">{x.k}</text>
           </g>
         ))}
       </svg>
       {p && n && (
-        <div role="tooltip" className="card" style={{
-          position: "absolute", left: `clamp(0px, calc(${(p.x / 900) * 100}% - 160px), calc(100% - 320px))`,
-          top: `${((p.below ? p.y + 30 : p.y + 14) / 310) * 100}%`, width: 320, maxWidth: "100%", zIndex: 5,
-          padding: 12, fontSize: 13, lineHeight: 1.45, boxShadow: "0 6px 24px rgba(0,0,0,.18)", pointerEvents: "none",
+        <div role="tooltip" className="tipbox" style={{
+          left: `clamp(0px, calc(${(p.x / 900) * 100}% - 160px), calc(100% - 320px))`,
+          top: `${(((p.below ? p.y + 30 : p.y + 14) + 30) / 340) * 100}%`, width: 320, maxWidth: "100%", whiteSpace: "normal", padding: "12px 14px",
         }}>
           <b>{n.name}</b>
           <p style={{ margin: "6px 0 0" }}>{n.what}</p>
@@ -224,7 +225,8 @@ export default function WyckoffSchematic({ variant, phase }: { variant?: string 
           <p style={{ margin: "6px 0 0" }}><span className="muted">Hành động:</span> {n.act}</p>
         </div>
       )}
-      <p className="muted" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
+      </div></div>
+      <p className="muted small" style={{ marginTop: 10 }}>
         Rê chuột (hoặc chạm) vào từng mốc để xem ý nghĩa. ● = mẫu mã này đang giống. Sơ đồ là mẫu lý tưởng; vùng thật thường không đủ mọi mốc.
       </p>
     </div>

@@ -2,103 +2,119 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { api, day, fullDate, num, pct, type Flow, type FlowRow } from "@/lib/api";
+import { Icon, type IconName, Note, signTone, Stat, Stats } from "@/components/ui";
+import { useWidth } from "@/lib/useWidth";
 
 const WINDOWS = [{ s: 5, l: 20, t: "5 phiên so với 20 phiên trước" }, { s: 10, l: 20, t: "10 phiên so với 20 phiên trước" },
   { s: 20, l: 60, t: "20 phiên so với 60 phiên trước" }];
-// màu theo trạng thái; luôn đi kèm chữ nên không phụ thuộc màu
-const LABEL_COLOR: Record<string, string> = { "Tiền vào": "var(--up)", "Tiền rút ra": "var(--down)", "Bị xả": "#f59e0b", "Tăng thiếu lực": "var(--muted)" };
-const LABEL_NOTE: Record<string, string> = {
-  "Tiền vào": "tỷ trọng tăng, giá mạnh hơn VNINDEX",
-  "Bị xả": "tỷ trọng tăng nhưng giá yếu hơn VNINDEX: giao dịch nhiều do bán ra",
-  "Tăng thiếu lực": "giá mạnh hơn VNINDEX nhưng tỷ trọng giảm",
-  "Tiền rút ra": "tỷ trọng giảm, giá yếu hơn VNINDEX",
+/** trạng thái dòng tiền: màu chữ, màu chấm, biểu tượng, nghĩa; luôn đi kèm chữ nên không phụ thuộc màu */
+const LABEL: Record<string, { tone: string; fill: string; icon: IconName; note: string }> = {
+  "Tiền vào": { tone: "good", fill: "var(--up-fill)", icon: "up", note: "tỷ trọng tăng, giá mạnh hơn VNINDEX" },
+  "Bị xả": { tone: "mid", fill: "var(--warn-fill)", icon: "alert", note: "tỷ trọng tăng nhưng giá yếu hơn VNINDEX: giao dịch nhiều do bán ra" },
+  "Tăng thiếu lực": { tone: "na", fill: "var(--muted)", icon: "minus", note: "giá mạnh hơn VNINDEX nhưng tỷ trọng giảm" },
+  "Tiền rút ra": { tone: "bad", fill: "var(--down-fill)", icon: "down", note: "tỷ trọng giảm, giá yếu hơn VNINDEX" },
 };
+const ORDER = Object.keys(LABEL);
 const short = (s: string) => s.replace("Hàng hóa và dịch vụ công nghiệp", "HH & DV công nghiệp")
   .replace("Đồ dùng cá nhân và đồ gia dụng", "Đồ dùng cá nhân").replace("Phương tiện truyền thông", "Truyền thông");
+const signed = (v: number, d = 2) => (v > 0 ? "+" : "") + num(v, d);
 
-/** 1) Chênh lệch tỷ trọng giá trị giao dịch: thanh lệch hai phía quanh 0. */
+/** 1) Chênh lệch tỷ trọng giá trị giao dịch: thanh lệch hai phía quanh 0, số ở cột riêng. */
 function ShareBars({ rows }: { rows: FlowRow[] }) {
   const max = Math.max(...rows.map((r) => Math.abs(r.d_share)), 0.5);
-  const W = 540, L = 150, R = 50, H = 26, mid = L + (W - L - R) / 2, half = (W - L - R) / 2;
   return (
-    <svg viewBox={`0 0 ${W} ${rows.length * H + 24}`} width="100%" role="img" aria-label="Chênh lệch tỷ trọng giá trị giao dịch theo ngành">
-      <line x1={mid} x2={mid} y1={0} y2={rows.length * H} stroke="var(--grid)" />
-      {rows.map((r, i) => {
-        const w = Math.abs(r.d_share) / max * half, y = i * H + 4, pos = r.d_share >= 0;
+    <div role="img" aria-label="Chênh lệch tỷ trọng giá trị giao dịch theo ngành">
+      {rows.map((r) => {
+        const w = (Math.abs(r.d_share) / max) * 50, up = r.d_share >= 0;
         return (
-          <g key={r.icb}>
-            <title>{`${r.name}: ${pct(r.d_share, 2).replace("%", "")} điểm % (từ ${num(r.share_prev, 1)}% lên ${num(r.share, 1)}%)`}</title>
-            <text x={L - 8} y={y + 13} textAnchor="end" fontSize="12" fill="var(--fg)">{short(r.name)}</text>
-            <rect x={pos ? mid + 1 : mid - w - 1} y={y} width={Math.max(w, 1)} height={H - 8} rx={3}
-              fill={pos ? "var(--up)" : "var(--down)"} />
-            <text x={pos ? mid + w + 6 : mid - w - 6} y={y + 13} textAnchor={pos ? "start" : "end"} fontSize="11.5"
-              fill="var(--muted)" className="mono">{(pos ? "+" : "") + num(r.d_share, 2)}</text>
-          </g>
+          <div key={r.icb} className="share" title={`${r.name}: ${signed(r.d_share)} điểm % (từ ${num(r.share_prev, 1)}% thành ${num(r.share, 1)}%)`}>
+            <span>{short(r.name)}</span>
+            <div className="bi-track" style={{ display: "block", height: 14 }}><div style={{ left: `${up ? 50 : 50 - w}%`, width: `${w}%`, background: up ? "var(--up-fill)" : "var(--down-fill)" }} /></div>
+            <span className={`num ${signTone(r.d_share)}`}>{signed(r.d_share)}</span>
+          </div>
         );
       })}
-      <text x={mid - 6} y={rows.length * H + 18} textAnchor="end" fontSize="11.5" fill="var(--muted)">← tiền rút ra</text>
-      <text x={mid + 6} y={rows.length * H + 18} fontSize="11.5" fill="var(--muted)">tiền chảy vào →</text>
-    </svg>
+      <div className="share muted small"><span /><span className="row between" style={{ flexWrap: "nowrap", whiteSpace: "nowrap" }}><span>← tiền rút ra</span><span>tiền chảy vào →</span></span><span /></div>
+    </div>
   );
 }
 
+type Box = [x0: number, y0: number, x1: number, y1: number];
+const hit = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
 /** 2) Bốn ô: trục ngang = chênh tỷ trọng, trục dọc = giá so với VNINDEX; cỡ chấm = tỷ trọng hiện tại. */
 function Quadrant({ rows }: { rows: FlowRow[] }) {
-  const W = 640, H = 420, P = 44;
-  const mx = Math.max(...rows.map((r) => Math.abs(r.d_share)), 0.5) * 1.15;
-  const my = Math.max(...rows.map((r) => Math.abs(r.rel)), 1) * 1.15;
+  const [hov, setHov] = useState<string | null>(null);
+  const [box, W] = useWidth(600);
+  const H = Math.max(380, Math.min(530, W * 0.88)), P = W < 480 ? 22 : 34;
+  const mx = Math.max(...rows.map((r) => Math.abs(r.d_share)), 0.5) * 1.18;
+  const my = Math.max(...rows.map((r) => Math.abs(r.rel)), 1) * 1.18;
   const X = (v: number) => P + (v + mx) / (2 * mx) * (W - 2 * P), Y = (v: number) => H - P - (v + my) / (2 * my) * (H - 2 * P);
   const maxShare = Math.max(...rows.map((r) => r.share));
-  const corner = (x: number, y: number, t: string, anchor: "start" | "end") =>
-    <text x={x} y={y} textAnchor={anchor} fontSize="12" fontWeight={600} fill={LABEL_COLOR[t]}>{t}</text>;
+  const pts = [...rows].sort((a, b) => b.share - a.share).map((r) => ({ r, x: X(r.d_share), y: Y(r.rel), rad: 5 + (W < 480 ? 11 : 14) * Math.sqrt(r.share / maxShare) }));
+  // đặt nhãn: thử trên, dưới, phải, trái; đè lên nhãn hoặc chấm khác thì bỏ (rê chuột vẫn xem được)
+  const taken: Box[] = [[0, 0, 124, 32], [W - 84, 0, W, 32], [0, H - 30, 100, H], [W - 64, H - 30, W, H]];
+  const dots: Box[] = pts.map((p) => [p.x - p.rad, p.y - p.rad, p.x + p.rad, p.y + p.rad]);
+  const labels = pts.map((p, i) => {
+    const t = short(p.r.name), w = t.length * 6.5;
+    const opts: [number, number, "middle" | "start" | "end"][] = [[p.x, p.y - p.rad - 6, "middle"], [p.x, p.y + p.rad + 14, "middle"], [p.x + p.rad + 6, p.y + 4, "start"], [p.x - p.rad - 6, p.y + 4, "end"]];
+    for (const [x, y, a] of opts) {
+      const x0 = a === "middle" ? x - w / 2 : a === "start" ? x : x - w, b: Box = [x0, y - 11, x0 + w, y + 3];
+      if (b[0] < 4 || b[2] > W - 4 || taken.some((q) => hit(q, b)) || dots.some((q, j) => j !== i && hit(q, b))) continue;
+      taken.push(b);
+      return { t, x, y, a };
+    }
+    return null;
+  });
+  const corner = (x: number, y: number, t: string, a: "start" | "end") =>
+    <text x={x} y={y} textAnchor={a} fontSize="13.5" fontWeight={600} fill={`var(--${{ good: "up", mid: "warn", na: "muted", bad: "down" }[LABEL[t].tone]})`}>{t}</text>;
+  const h = pts.find((p) => p.r.icb === hov);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Tỷ trọng giao dịch so với giá theo ngành">
-      <line x1={X(0)} x2={X(0)} y1={P / 2} y2={H - P} stroke="var(--grid)" />
-      <line x1={P} x2={W - P} y1={Y(0)} y2={Y(0)} stroke="var(--grid)" />
-      {corner(W - P, P / 2 + 10, "Tiền vào", "end")}{corner(W - P, H - P - 8, "Bị xả", "end")}
-      {corner(P + 4, P / 2 + 10, "Tăng thiếu lực", "start")}{corner(P + 4, H - P - 8, "Tiền rút ra", "start")}
-      <text x={W / 2} y={H - 10} textAnchor="middle" fontSize="11.5" fill="var(--muted)">Chênh tỷ trọng giá trị giao dịch (điểm %) →</text>
-      <text x={14} y={H / 2} textAnchor="middle" fontSize="11.5" fill="var(--muted)" transform={`rotate(-90 14 ${H / 2})`}>
-        Giá ngành so với VNINDEX (%) →</text>
-      {rows.map((r) => {
-        const rad = 5 + 13 * Math.sqrt(r.share / maxShare);
-        // chỉ ghi tên ngành lớn hoặc nằm xa tâm, tránh chữ chồng nhau ở giữa; ngành còn lại xem bằng rê chuột
-        const far = Math.abs(r.d_share) / mx > 0.3 || Math.abs(r.rel) / my > 0.3;
-        return (
-          <g key={r.icb}>
-            <title>{`${r.name} · ${r.label}\nTỷ trọng ${num(r.share_prev, 1)}% → ${num(r.share, 1)}% (${pct(r.d_share, 2).replace("%", "")} điểm)\n`
-              + `Giá ${pct(r.ret, 1)} (so VNINDEX ${pct(r.rel, 1)}) · NN ${r.fx == null ? "–" : num(r.fx, 0) + " tỷ"}`}</title>
-            <circle cx={X(r.d_share)} cy={Y(r.rel)} r={rad} fill={LABEL_COLOR[r.label]} fillOpacity={0.75}
-              stroke="var(--surface)" strokeWidth={2} />
-            {(far || r.share >= 10) && <text x={X(r.d_share)} y={Y(r.rel) - rad - 4} textAnchor="middle" fontSize="11"
-              fill="var(--fg)">{short(r.name)}</text>}
+    <div ref={box} style={{ position: "relative" }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label="Tỷ trọng giao dịch so với giá theo ngành" style={{ display: "block" }} onMouseLeave={() => setHov(null)}>
+        <rect x={0} y={0} width={W} height={H} rx={12} fill="var(--soft)" />
+        <line x1={X(0)} x2={X(0)} y1={0} y2={H} stroke="var(--border)" /><line x1={0} x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--border)" />
+        {corner(W - 14, 24, "Tiền vào", "end")}{corner(W - 14, H - 12, "Bị xả", "end")}
+        {corner(14, 24, "Tăng thiếu lực", "start")}{corner(14, H - 12, "Tiền rút ra", "start")}
+
+        {pts.map((p, i) => (
+          <g key={p.r.icb} onMouseEnter={() => setHov(p.r.icb)} onClick={() => setHov(p.r.icb)} style={{ cursor: "pointer" }} opacity={hov && hov !== p.r.icb ? 0.45 : 1}>
+            <circle cx={p.x} cy={p.y} r={p.rad} fill={LABEL[p.r.label]?.fill} fillOpacity={0.85} stroke="var(--surface)" strokeWidth={2} />
+            {labels[i] && <text x={labels[i].x} y={labels[i].y} textAnchor={labels[i].a} fontSize="12" fill="var(--fg)">{labels[i].t}</text>}
           </g>
-        );
-      })}
-    </svg>
+        ))}
+      </svg>
+      <p className="muted small" style={{ marginTop: 8 }}>Ngang: chênh tỷ trọng giao dịch (điểm %). Dọc: giá ngành so với VNINDEX (%).</p>
+      {h && <div className="tipbox" style={{ left: h.x, top: h.y, transform: `translate(${h.x > W / 2 ? "calc(-100% - 20px)" : "20px"}, -50%)` }}>
+        <b>{h.r.name}</b> · {h.r.label}
+        <div className="num">Tỷ trọng {num(h.r.share_prev, 1)}% → {num(h.r.share, 1)}% ({signed(h.r.d_share)} điểm)</div>
+        <div className="num">Giá {pct(h.r.ret, 1)}, so VNINDEX {pct(h.r.rel, 1)}</div>
+        <div className="num muted">Khối ngoại {h.r.fx == null ? "–" : `${signed(h.r.fx, 0)} tỷ`}</div>
+      </div>}
+    </div>
   );
 }
 
 /** 3) Bản đồ nhiệt: tỷ trọng mỗi tuần trừ tỷ trọng bình quân 12 tuần của ngành (điểm %). */
 function Heat({ flow }: { flow: Flow }) {
   const max = Math.max(...flow.heat.flatMap((h) => h.cells.map(Math.abs)), 0.3);
-  // khung rộng cố định ~ bề rộng thẻ: ô giãn theo số tuần, chữ không bị phóng to
-  const W = 1160, L = 190, H = 26, C = (W - L - 4) / Math.max(1, flow.weeks.length);
-  const color = (v: number) => `color-mix(in srgb, ${v >= 0 ? "var(--up)" : "var(--down)"} ${Math.round(Math.min(1, Math.abs(v) / max) * 85)}%, var(--surface))`;
+  const mix = (k: number, up: boolean) => `color-mix(in srgb, var(--${up ? "up" : "down"}-fill) ${Math.round(k * 88)}%, var(--soft))`;
   return (
-    <svg viewBox={`0 0 ${W} ${flow.heat.length * H + 26}`} width="100%" role="img" aria-label="Tỷ trọng theo tuần so với bình quân 12 tuần">
-      {flow.weeks.map((w, j) => <text key={w} x={L + j * C + C / 2} y={14} textAnchor="middle" fontSize="10.5" fill="var(--muted)">{day(w)}</text>)}
-      {flow.heat.map((h, i) => (
-        <g key={h.icb}>
-          <text x={L - 8} y={26 + i * H + 15} textAnchor="end" fontSize="12" fill="var(--fg)">{short(h.name)}</text>
-          {h.cells.map((v, j) => (
-            <rect key={j} x={L + j * C + 1} y={22 + i * H} width={C - 2} height={H - 2} rx={3} fill={color(v)}>
-              <title>{`${h.name} · tuần tới ${fullDate(flow.weeks[j])}: ${(v >= 0 ? "+" : "") + num(v, 2)} điểm % so với bình quân 12 tuần`}</title>
-            </rect>
-          ))}
-        </g>
-      ))}
-    </svg>
+    <div className="tbl">
+      <div className="heat" style={{ gridTemplateColumns: `168px repeat(${flow.weeks.length}, minmax(46px, 1fr))` }} role="img" aria-label="Tỷ trọng theo tuần so với bình quân 12 tuần">
+        <span />{flow.weeks.map((w) => <span key={w} className="num muted small" style={{ textAlign: "center" }}>{day(w)}</span>)}
+        {flow.heat.map((h) => [
+          <span key={h.icb} className="n1">{short(h.name)}</span>,
+          ...h.cells.map((v, j) => {
+            const k = Math.min(1, Math.abs(v) / max);
+            return <i key={h.icb + j} className="num" style={{ background: mix(k, v >= 0), color: k > 0.62 ? "#fff" : undefined }}
+              title={`${h.name} · tuần tới ${fullDate(flow.weeks[j])}: ${signed(v)} điểm % so với bình quân 12 tuần`}>{Math.abs(v) >= max * 0.22 ? signed(v, 1) : ""}</i>;
+          }),
+        ])}
+      </div>
+      <div className="row muted small" style={{ gap: 8, marginTop: 10 }}>tiền rời đi
+        <span style={{ width: 150, height: 9, borderRadius: 5, background: `linear-gradient(90deg, ${mix(1, false)}, var(--soft), ${mix(1, true)})` }} />tiền dồn vào</div>
+    </div>
   );
 }
 
@@ -123,78 +139,77 @@ export default function MoneyFlow() {
 
   return (
     <>
-      <section className="card row" style={{ justifyContent: "space-between" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>Dòng tiền theo ngành</h2>
-          <span className="muted">Kỳ gần {fullDate(f.start)} → {fullDate(f.end)} · so với {fullDate(f.prev_start)} → {fullDate(f.prev_end)}</span>
-        </div>
-        <select className="btn" value={w} onChange={(e) => setW(+e.target.value)}>
+      <header className="page-head">
+        <div><h1>Dòng tiền theo ngành</h1>
+          <p>Kỳ gần {fullDate(f.start)} → {fullDate(f.end)}, so với {fullDate(f.prev_start)} → {fullDate(f.prev_end)}.</p></div>
+        <select className="btn" aria-label="Khoảng so sánh" value={w} onChange={(e) => setW(+e.target.value)}>
           {WINDOWS.map((x, i) => <option key={i} value={i}>{x.t}</option>)}
         </select>
-      </section>
+      </header>
 
-      <section className="card">
-        <dl className="kv" style={{ gridTemplateColumns: "auto 1fr auto 1fr" }}>
-          <dt>GT toàn thị trường</dt><dd>{num(f.total)} tỷ/phiên <span className={chg >= 0 ? "up" : "down"}>({pct(chg, 1)} so với kỳ trước)</span></dd>
-          <dt>VNINDEX kỳ gần</dt><dd className={f.idx_ret >= 0 ? "up" : "down"}>{pct(f.idx_ret, 2)}</dd>
-        </dl>
-        <ul className="sig" style={{ margin: "10px 0 0" }}>
-          {["Tiền vào", "Bị xả", "Tăng thiếu lực", "Tiền rút ra"].filter((k) => byLabel[k]?.length).map((k) => (
-            <li key={k}><b style={{ color: LABEL_COLOR[k] }}>{k}</b>: {byLabel[k].map((r) => short(r.name)).join(", ")}{" "}
-              <span className="muted">({LABEL_NOTE[k]})</span></li>
+      <section className="card stackv" style={{ gap: 18 }}>
+        <Stats>
+          <Stat label="Giá trị giao dịch toàn thị trường" sub="so với kỳ trước">{num(f.total)} tỷ/phiên <span className={signTone(chg)} style={{ fontSize: 16 }}>{pct(chg, 1)}</span></Stat>
+          <Stat label="VNINDEX kỳ gần" tone={signTone(f.idx_ret)}>{pct(f.idx_ret, 2)}</Stat>
+          <Stat label="Ngành hút tiền nhất" sub={`${signed(f.rows[0].d_share)} điểm % tỷ trọng`}>{short(f.rows[0].name)}</Stat>
+          <Stat label="Ngành mất tiền nhất" sub={`${signed(f.rows[f.rows.length - 1].d_share)} điểm % tỷ trọng`}>{short(f.rows[f.rows.length - 1].name)}</Stat>
+        </Stats>
+        <div className="tiles four">
+          {ORDER.filter((k) => byLabel[k]?.length).map((k) => (
+            <div key={k} className={`panel ${LABEL[k].tone === "na" ? "" : LABEL[k].tone}`}>
+              <h3><span className={`mark ${LABEL[k].tone}`}><Icon name={LABEL[k].icon} size={14} /></span>{k}<span className="num muted" style={{ marginLeft: "auto", fontWeight: 400 }}>{byLabel[k].length} ngành</span></h3>
+              <p style={{ fontWeight: 500 }}>{byLabel[k].map((r) => short(r.name)).join(", ")}</p>
+              <p className="muted small">{LABEL[k].note}</p>
+            </div>
           ))}
-        </ul>
+        </div>
       </section>
 
-      <div className="grid2" style={{ gridTemplateColumns: "1fr 1fr" }}>
-        <section className="card">
-          <h2>Tỷ trọng giá trị giao dịch thay đổi (điểm %)</h2>
+      <div className="cols eq">
+        <section className="card stackv">
+          <h2>Tỷ trọng giao dịch thay đổi (điểm %)</h2>
           <ShareBars rows={f.rows} />
         </section>
-        <section className="card">
-          <h2>Tiền vào thật hay bị xả?</h2>
+        <section className="card stackv">
+          <div className="head"><h2>Tiền vào thật hay bị xả?</h2><span className="sub">chấm càng to, tỷ trọng càng lớn</span></div>
           <Quadrant rows={f.rows} />
-          <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>Cỡ chấm = tỷ trọng hiện tại. Rê chuột lên chấm để xem số liệu.</p>
         </section>
       </div>
 
-      <section className="card">
-        <h2>Xoay vòng 12 tuần</h2>
+      <section className="card stackv">
+        <div className="head"><h2>Xoay vòng 12 tuần</h2><span className="sub">tỷ trọng từng tuần so với bình quân 12 tuần của chính ngành</span></div>
         <Heat flow={f} />
-        <p className="muted" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
-          Mỗi ô = tỷ trọng giá trị giao dịch của ngành trong tuần đó trừ bình quân 12 tuần của chính ngành. Xanh đậm dần = tiền đang dồn vào,
-          đỏ đậm dần = tiền đang rời đi; một ngành chuyển từ đỏ sang xanh qua các tuần là dấu hiệu dòng tiền xoay vòng sang.
-        </p>
+        <p className="muted small">Một ngành chuyển từ đỏ sang xanh qua các tuần là dấu hiệu dòng tiền xoay vòng sang.</p>
       </section>
 
-      <section className="card">
-        <h2>Chi tiết</h2>
-        <div className="tbl">
-          <table>
-            <thead><tr><th>Ngành</th><th>Trạng thái</th><th>Tỷ trọng</th><th>Chênh</th><th>GT/phiên</th><th>Giá</th>
-              <th>So VNINDEX</th><th>NN ròng</th><th>Mã giao dịch nhiều nhất</th></tr></thead>
+      <section className="card stackv">
+        <h2>Chi tiết từng ngành</h2>
+        <div className="tbl pin">
+          <table className="right">
+            <thead><tr><th>Ngành</th><th>Trạng thái</th><th className="n">Tỷ trọng</th><th className="n">Chênh</th><th className="n">GT/phiên</th><th className="n">Giá</th>
+              <th className="n">So VNINDEX</th><th className="n">NN ròng</th><th>Mã giao dịch nhiều nhất</th></tr></thead>
             <tbody>
               {f.rows.map((r) => (
                 <tr key={r.icb}>
-                  <td><b>{r.name}</b></td>
-                  <td><span style={{ color: LABEL_COLOR[r.label], fontWeight: 600 }}>● </span>{r.label}</td>
-                  <td className="n">{num(r.share_prev, 1)}% → {num(r.share, 1)}%</td>
-                  <td className={`n ${r.d_share >= 0 ? "up" : "down"}`}>{(r.d_share >= 0 ? "+" : "") + num(r.d_share, 2)}</td>
+                  <td className="name" title={r.name}>{r.name}</td>
+                  <td><span className={`pill ${LABEL[r.label]?.tone}`}>{r.label}</span></td>
+                  <td className="n"><span className="muted">{num(r.share_prev, 1)}% →</span> {num(r.share, 1)}%</td>
+                  <td className={`n ${signTone(r.d_share)}`} style={{ fontWeight: 600 }}>{signed(r.d_share)}</td>
                   <td className="n">{num(r.value)} tỷ <span className="muted">({r.value_chg == null ? "–" : pct(r.value_chg, 0)})</span></td>
-                  <td className={`n ${r.ret >= 0 ? "up" : "down"}`}>{pct(r.ret, 1)}</td>
-                  <td className={`n ${r.rel >= 0 ? "up" : "down"}`}>{pct(r.rel, 1)}</td>
-                  <td className={`n ${r.fx == null ? "muted" : r.fx >= 0 ? "up" : "down"}`}>{r.fx == null ? "–" : (r.fx > 0 ? "+" : "") + num(r.fx, 0)}</td>
-                  <td>{r.top.map((t, i) => <span key={t.sym}>{i ? " · " : ""}<Link href={`/symbol/${t.sym}`}>{t.sym}</Link>{" "}
-                    <span className={t.ret >= 0 ? "up" : "down"} style={{ fontSize: 12 }}>{pct(t.ret, 1)}</span></span>)}</td>
+                  <td className={`n ${signTone(r.ret)}`}>{pct(r.ret, 1)}</td>
+                  <td className={`n ${signTone(r.rel)}`}>{pct(r.rel, 1)}</td>
+                  <td className={`n ${signTone(r.fx)}`}>{r.fx == null ? "–" : signed(r.fx, 0)}</td>
+                  <td>{r.top.map((t, i) => <span key={t.sym}>{i ? " · " : ""}<Link href={`/symbol/${t.sym}`}><b style={{ fontWeight: 600 }}>{t.sym}</b></Link>{" "}
+                    <span className={`num small ${signTone(t.ret)}`}>{pct(t.ret, 1)}</span></span>)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="muted" style={{ margin: "8px 0 0", fontSize: 12.5 }}>
-          Tỷ trọng = giá trị giao dịch (KL × giá) của ngành / toàn thị trường HOSE + HNX. Giá ngành = bình quân thay đổi giá các mã, trọng số theo
-          giá trị giao dịch. NN ròng = khối ngoại mua ròng trong kỳ gần (tỷ đồng; chỉ mã có dữ liệu khối ngoại). Ẩn các ngành tỷ trọng dưới 0,3%.
-        </p>
+        <Note title="Cách tính" lead="Ẩn các ngành tỷ trọng dưới 0,3%.">
+          <p>Tỷ trọng = giá trị giao dịch (KL × giá) của ngành / toàn thị trường HOSE + HNX. Giá ngành = bình quân thay đổi giá các mã, trọng số theo
+            giá trị giao dịch. NN ròng = khối ngoại mua ròng trong kỳ gần (tỷ đồng; chỉ mã có dữ liệu khối ngoại).</p>
+        </Note>
       </section>
     </>
   );

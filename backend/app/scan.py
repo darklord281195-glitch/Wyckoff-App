@@ -24,7 +24,7 @@ from .core import sectors as sectors_mod
 from .core import fundamentals as fund
 from .core import paper, topbook
 from .core import fundwatch
-from .core import mcdx
+from .core import mcdx, tape
 from .core import rank as rank_mod
 from .core import data as data_mod
 from . import health
@@ -361,6 +361,22 @@ def job_detail(r: dict) -> dict:
                 n_errors=len(r["errors"]), fallback=sorted(data_mod.FALLBACK_USED))
 
 
+def save_tape(conn, date: str, log):
+    """Lưu khớp lệnh phiên vừa quét cho mã theo dõi và mã đủ thanh khoản (chỉ để xem, core/tape.py). Chạy sau cùng vì phải tải chậm."""
+    try:
+        wl, now = set(watchlist(conn)), health.now_vn()
+        liq = {s: json.loads(x)["liq"] for s, x in conn.execute("SELECT sym, data FROM scan_results WHERE date=? AND sym<>?", (date, INDEX))}
+        syms = sorted((s for s, v in liq.items() if (v >= MIN_LIQ_BIL or s in wl) and not tape.has(conn, s, date)), key=lambda s: (s not in wl, -liq[s]))
+        if not syms or (date == now.date().isoformat() and now.time() < tape.CLOSE):      # đủ rồi, hoặc phiên chưa đóng cửa
+            return
+        log.info("Đã quét xong. Đang lưu khớp lệnh %d mã, khoảng %d phút; đóng cửa sổ lúc này cũng được, phần đã lưu vẫn giữ.",
+                 len(syms), round(len(syms) * tape.PAUSE / 60) or 1)
+        bad = tape.sync(conn, syms, date, now)
+        log.info("Khớp lệnh: thiếu %d/%d mã", len(bad), len(syms))
+    except Exception as e:
+        log.warning("Không lưu được khớp lệnh: %s", e)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--groups"); ap.add_argument("--symbols")
@@ -402,6 +418,8 @@ def main():
     except Exception as e:                       # sao lưu lỗi không được làm hỏng lần quét
         log.warning("Không sao lưu được danh mục: %s", e)
         health.record(connect(), "backup", started, "error", dict(error=str(e)[:300]))
+    if not (a.offline or a.symbols or a.groups or r.get("skipped")):
+        save_tape(connect(), r["date"], log)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ Test nào cần dữ liệu thì tự truyền fetcher giả."""
 import pytest
 
 from app import api
-from app.core import fundamentals, foreign, proprietary
+from app.core import fundamentals, foreign, proprietary, tape
 
 
 def _offline(*a, **k):
@@ -30,5 +30,6 @@ def no_network(monkeypatch):
     monkeypatch.setattr(fundamentals, "fetch_pe", _offline)
     monkeypatch.setattr(fundamentals, "fetch", _offline)
     monkeypatch.setattr(proprietary, "fetch", _offline)
+    monkeypatch.setattr(tape, "fetch_trades", _offline)
     real_prop = proprietary.get_prop
     monkeypatch.setattr(api, "get_prop", lambda conn, code, end=None, n=250: real_prop(conn, code, end, n, fetcher=_offline))

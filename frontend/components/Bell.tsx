@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, type BellData, type IntradayAlert } from "@/lib/api";
 import { AlertLine } from "./IntradayCard";
+import { Icon } from "./ui";
 
 const SEEN_KEY = "wyckoff.bell";                                     // localStorage: ngày giờ của tin mới nhất đã xem
 const at = (r: IntradayAlert) => `${r.date} ${r.at}`;
@@ -47,14 +48,14 @@ export default function Bell() {
 
   return (
     <>
-      <button className="btn" popoverTarget="bell" title={off || "Mã đạt kịch bản mua đẹp hôm nay"} aria-label={`Chuông mua đẹp, ${n} mã mới. ${off}`}>
-        {off ? "🔕" : "🔔"}{n > 0 && <span className="pill failed">{n}</span>}
+      <button type="button" className="btn icon" popoverTarget="bell" title={off || "Mã đạt kịch bản mua đẹp hôm nay"} aria-label={`Chuông mua đẹp, ${n} mã mới. ${off}`}>
+        <Icon name={off ? "bellOff" : "bell"} size={18} />{n > 0 && <span className="count">{n}</span>}
       </button>
       <div id="bell" popover="auto" className="card bell" onToggle={(e) => { if (e.newState === "open") markSeen(); }}
         onClick={(e) => { if ((e.target as HTMLElement).closest("a")) e.currentTarget.hidePopover(); }}>
         <h2>Đạt kịch bản mua đẹp hôm nay</h2>
         {off && <p className="down">{off}</p>}
-        {d.rows.length ? <ul>{d.rows.map((r) => <AlertLine key={r.sym} r={r} />)}</ul> : <p>Chưa có mã nào.</p>}
+        {d.rows.length ? <ul className="list">{d.rows.map((r) => <AlertLine key={r.sym} r={r} />)}</ul> : <p>Chưa có mã nào.</p>}
         <p className="muted">
           {d.scanned ? `App quét mỗi 5 phút từ 14h10 đến 14h29, lần gần nhất ${d.scanned}.`
             : "Hôm nay app chưa quét lần nào (quét từ 14h10 đến 14h29, thứ 2–6)."}

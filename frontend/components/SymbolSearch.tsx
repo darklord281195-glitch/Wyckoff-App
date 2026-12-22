@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { Icon } from "./ui";
 
 type Item = { sym: string; name: string | null; floor: string | null };
 let cache: Item[] | null = null;                       // danh sách mã: tải một lần cho cả phiên làm việc
@@ -48,10 +49,10 @@ export default function SymbolSearch({ current }: { current?: string }) {
   };
 
   return (
-    <div ref={box} style={{ position: "relative" }}>
-      <input type="search" placeholder="🔍 Tìm mã khác" value={q} autoComplete="off" aria-label="Tìm mã cổ phiếu"
+    <div ref={box} className="search" style={{ width: 190, maxWidth: "100%" }}>
+      <Icon name="search" />
+      <input type="search" placeholder="Tìm mã khác" value={q} autoComplete="off" aria-label="Tìm mã cổ phiếu"
         aria-expanded={open && hits.length > 0} aria-controls="symbol-search-list" role="combobox"
-        style={{ width: 190, maxWidth: "100%" }}
         onChange={(e) => { setQ(e.target.value); setOpen(true); setHi(0); }} onFocus={() => setOpen(true)} onKeyDown={onKey} />
       {open && hits.length > 0 && (
         <ul id="symbol-search-list" role="listbox" className="search-pop">

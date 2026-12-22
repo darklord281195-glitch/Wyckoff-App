@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type Health } from "@/lib/api";
 
-const COLOR: Record<Health["level"], string> = { ok: "var(--green)", warn: "var(--yellow)", error: "var(--red)" };
+const COLOR: Record<Health["level"], string> = { ok: "var(--up-fill)", warn: "var(--warn-fill)", error: "var(--down-fill)" };
 const TITLE: Record<Health["level"], string> = { ok: "Hệ thống bình thường", warn: "Có mục cần xem", error: "Có lỗi cần xử lý" };
 
 /** Mục "Hệ thống" trên thanh điều hướng, chấm màu theo mức tệ nhất của /api/health (tải lại mỗi 10 phút). */
@@ -17,10 +17,7 @@ export default function HealthDot({ active = false }: { active?: boolean }) {
   }, []);
   return (
     <Link href="/he-thong" className={`link${active ? " on" : ""}`} title={lv ? TITLE[lv] : "Sức khỏe hệ thống"}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-        {lv && <span aria-hidden style={{ width: 9, height: 9, borderRadius: "50%", background: COLOR[lv] }} />}
-        Hệ thống
-      </span>
+      Hệ thống{lv && <span aria-hidden className="dot" style={{ background: COLOR[lv] }} />}
     </Link>
   );
 }

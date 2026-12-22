@@ -36,11 +36,11 @@ copy ..\.env.example ..\.env
 | Cảnh báo trong phiên, chạy thử 1 lần | `scripts\intraday.bat --dry-run` |
 | Tạo lại kết quả các phiên cũ (không tải dữ liệu, không gửi Telegram) | `scripts\scan.bat --from 2026-11-01 --to 2026-11-19` |
 
-Log mỗi lần quét: `logs\scan-YYYYMMDD.log`.
+Log mỗi lần quét: `logs\scan-YYYYMMDD.log`. Quét xong, cửa sổ còn mở thêm khoảng 4 phút để lưu khớp lệnh của phiên (xem phần *Khớp lệnh hôm nay*); đóng lúc đó cũng được, phần đã lưu vẫn giữ.
 
 **Ngày nghỉ lễ:** lần quét tự động thấy VNINDEX chưa có nến hôm nay thì thử lại sau 10 và 20 phút. Vẫn không có thì bỏ qua (không quét, không gửi tín hiệu) và gửi một tin ⚠️ trên Telegram. Nếu hôm đó thật ra có giao dịch (VNDirect cập nhật trễ), mở web bấm Quét lại.
 
-**Sức khỏe hệ thống** (trang **Hệ thống**, chấm màu trên thanh điều hướng; `app/health.py`): mỗi mục ✅ / ⚠️ / ⛔:
+**Sức khỏe hệ thống** (trang **Hệ thống**, chấm màu trên thanh điều hướng; `app/health.py`): mỗi mục ✅ / ⚠️ / ⛔ (trên web: mục cần xem nằm riêng một cột):
 - quét cuối ngày đã có cho phiên gần nhất chưa (sau 16:00 ngày thường phải có phiên hôm nay; lần quét bị bỏ qua vì chưa có nến VNINDEX được coi là nghỉ lễ, chỉ ⚠️);
 - dữ liệu giá: nến VNINDEX mới nhất, các mã thanh khoản chưa có phiên đó; số mã lỗi tải trong lần quét cuối;
 - **nguồn dữ liệu**: khi VNDirect lỗi hết lượt thử, app lấy nến ngày từ **DNSE** (cùng đơn vị giá). Chỉ dùng để **nối thêm phiên mới**: các phiên trùng phải khớp giá đóng cửa trong DB (lệch ≤ 0,5%, tránh trộn giá đã/chưa điều chỉnh), KL quy đổi theo tỷ lệ các phiên trùng (VNINDEX của DNSE tính KL cao hơn ~30%); không bao giờ tải lại toàn bộ lịch sử từ DNSE. Tin Telegram cuối ngày ghi rõ mã nào phải dùng nguồn dự phòng;
@@ -55,6 +55,14 @@ Log mỗi lần quét: `logs\scan-YYYYMMDD.log`.
 - `--from/--to` tạo lại các phiên theo thứ tự tăng dần, để cờ 🆕 (tín hiệu mới so với phiên trước) đúng. Mỗi phiên mất khoảng 1,5 giây.
 - Một phiên cần ít nhất 120 nến trước đó. Với dữ liệu tải sẵn (khoảng 600 ngày) thì phiên xa nhất tạo lại được là khoảng 6 tháng sau ngày đầu có dữ liệu. Muốn xa hơn thì chạy `app.backtest --backfill` trước.
 - Watchlist và danh sách mã dùng bản hiện tại. Danh mục chỉ tính các lệnh đã mua tới phiên đó và chưa bán hết.
+
+## Giao diện web
+Màu và kiểu dáng nằm hết ở `frontend/app/globals.css` (đổi màu thì sửa các biến ở đầu file, có bản sáng và tối); thành phần dùng chung ở `frontend/components/ui.tsx`.
+- **Thanh trên cùng**: đèn thị trường 3 bóng + VNINDEX thấy ở mọi trang, chấm màu Hệ thống, nút **sáng / tối** (mặc định theo Windows, chỉ nhớ khi chọn khác máy), chuông.
+- **Tổng quan**: *bảng điện* (đèn, việc được làm, lý do, VNINDEX 6 tháng trong vùng SC–AR); ba ô số bấm được để xem tín hiệu, lọc mã trong vùng vào, lọc mã tiềm năng sớm. Tín hiệu gom theo loại, cạnh Ngành dẫn dắt. **Bảng mã** cuộn trong khung: tiêu đề cột và cột Mã đứng yên. Vùng vào nền xanh = giá đang trong vùng. Thước nhỏ ở cột So trần: phần đậm = vùng từ đáy SC tới trần AR, chấm = giá.
+- **Trang mã**: đầu trang có pha A–E và các thông số chính; thanh nhảy nhanh tới từng phần dính ở trên. Thứ tự: Kiểm tra mua → Biểu đồ → Kế hoạch → Khớp lệnh → Cơ bản → Khối ngoại → Các mốc → Sơ đồ mẫu. **Thang giá** xếp mục tiêu, vùng vào, giá hiện tại, cắt lỗ từ cao xuống thấp.
+- **Màu % theo bảng điện**: tím = trần, xanh lá = tăng, vàng = đứng giá, đỏ = giảm, xanh lơ = sàn.
+- Chú thích dài gom vào nút **Cách đọc…** (bấm để mở). Bề rộng khung giữ 1320px; muốn xem đủ cột thì dùng nút phóng to toàn màn hình.
 
 ## Tín hiệu
 | Tín hiệu | Điều kiện (rút gọn) |
@@ -123,9 +131,9 @@ Trang chi tiết mã có thêm **máy tính khối lượng**: nhập vốn và 
 Mỗi cảnh báo gửi tối đa 1 lần/ngày. Đây chỉ là **chú ý**: luật bán vẫn theo giá đóng cửa, vì thủng cắt lỗ trong phiên rồi đóng cửa lại trên là chuyện thường.
 
 ### Kiểm tra trước khi mua (thẻ trên trang mã, dùng lúc 14h15–14h29, cả trên điện thoại)
-Thẻ đầu trang mã (khi kế hoạch có vùng mua và đang xem phiên mới nhất). App lấy nến hôm nay đang chạy của mã và VNINDEX, phân tích lại như lúc tự mua thử nghiệm, rồi hiện từng điều kiện của **kịch bản mua đẹp** với ✓ / ✗ / – (không áp dụng):
+Thẻ đầu trang mã (khi kế hoạch có vùng mua và đang xem phiên mới nhất). App lấy nến hôm nay đang chạy của mã và VNINDEX, phân tích lại như lúc tự mua thử nghiệm, rồi hiện từng điều kiện của **kịch bản mua đẹp** với ✓ / ✗ / ⚠ (tham khảo); điều kiện không áp dụng cho loại kế hoạch đó gom vào dòng *Không xét*. Bên phải là thang giá: giá đang ở đâu so với T1, vùng mua, cắt lỗ. Các điều kiện:
 - có điểm mua · giá trong vùng mua (vượt cận trên = không mua đuổi) · lời/lỗ ≥ 2 nếu mua ở giá hiện tại · giá ở nửa trên biên độ phiên · phiên quay đầu (LPS, Backup) · giữ đáy nhịp lùi ≥ 2 phiên (LPS, Backup) · *tham khảo, không chặn:* phiên quay đầu có KL nhích lên so với hôm qua (LPS, Backup) và LPS lùi ≤ 50% nhịp SOS (từ đáy 20 phiên trước SOS lên đỉnh sau SOS); backtest 13/12/2026 không cải thiện / kém hơn nên chỉ hiện để xem · Spring/Test chỉ ở lần test thứ 2 (sau nhịp bật ≥ 5% có phiên KL ≥ TB20) · KL đã khớp < 0,85 lần TB20 (Phá trần: trên trần và KL ≥ 0,85 × 1,5 lần) · đủ 2 phiên lùi liên tiếp KL thấp nếu có phiên bán mạnh chưa cạn cung (trong 10 phiên, không tự hết hạn sau 3 phiên).
-- **Khớp lệnh không bị xả** (chỉ bảng kiểm tra, khi xem phiên hôm nay; `intraday.tape_item`): đọc thẻ *Khớp lệnh hôm nay*, chưa đạt khi mua chủ động < 40% **hoặc** lệnh lớn (≥ 500 triệu) bán ròng quá 15% tổng KL khớp → kết luận thành *Chờ*. **Chưa kiểm chứng** (nguồn khớp lệnh chỉ có hôm nay nên không backtest được), không vào `good_setup` / sổ thử nghiệm; nguồn lỗi thì mục này hiện "–" và không chặn kết luận.
+- **Khớp lệnh không bị xả** (chỉ bảng kiểm tra, khi xem phiên hôm nay; `intraday.tape_item`): đọc thẻ *Khớp lệnh hôm nay*, chưa đạt khi mua chủ động < 40% **hoặc** lệnh lớn (≥ 500 triệu) bán ròng quá 15% tổng KL khớp → kết luận thành *Chờ*. **Chưa kiểm chứng** (nguồn khớp lệnh chỉ có hôm nay nên không backtest được), không vào `good_setup` / sổ thử nghiệm; nguồn lỗi thì mục này nằm ở dòng *Không xét* và không chặn kết luận.
 - **Kết luận**: Nên vào (bước 1 = 1/3) · Nên vào với ½ rủi ro (đèn vàng) · Đạt nhưng đèn đỏ: không mở lệnh mới · Chờ (lý do đầu tiên chưa đạt) · Không vào (không có điểm mua, lời/lỗ < 2, đã vượt cận trên).
 - **Khối lượng gợi ý** theo vốn, % rủi ro/lệnh (thẻ Rủi ro danh mục) × hệ số đèn, khoảng cắt lỗ, lô 100; bước 1 = 1/3; tổng rủi ro danh mục sau khi mua đủ so với ngưỡng.
 - Tự kiểm tra lại mỗi phút trong giờ giao dịch; có nút **Kiểm tra lại**. Ngoài giờ thì theo nến ngày gần nhất (để chuẩn bị cho phiên tới) và so **KL cả ngày** với 1 lần TB20 (Phá trần 1,5 lần), tương đương ngưỡng 0,85 lần lúc 14h20. Trong phiên, KL so với TB20 chỉ chuẩn trong 14h10–14h29.
@@ -142,8 +150,30 @@ Nút 🔔 ở góc phải thanh trên cùng: các mã đạt **kịch bản mua 
 
 ### Khớp lệnh hôm nay (thẻ trên trang mã, `GET /api/symbols/{mã}/trades`)
 Từng lệnh khớp trong ngày (mới nhất trước), **mua / bán chủ động** (% và KL), **delta**, nút lọc **lệnh lớn** (giá trị ≥ 500 triệu đồng) và tổng mua/bán của lệnh lớn. Tự tải lại mỗi phút trong giờ giao dịch khi tab đang mở. Dùng để đọc lực cung cầu theo Wyckoff: giá giảm mà toàn lệnh nhỏ là cung yếu, lệnh bán lớn dồn dập là đang xả.
-Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo 10 cp nên app nhân 10); chỉ có dữ liệu hôm nay nên **chỉ để xem**, không dùng cho luật mua hay backtest. Lệnh ATO/ATC không có chiều mua/bán nên không tính vào chủ động. Nguồn lỗi thì thẻ báo lỗi, phần khác của trang không ảnh hưởng.
-**Đánh giá cuối phiên** (`core/tape.py`, hiện sau 15h): so bên chủ động (mua chủ động ≥ 60% / ≤ 40%) với kết quả giá (±0,5%) và KL so với TB 20 phiên (lớn ≥ 1,2 / nhỏ ≤ 0,8). Ví dụ: bán nhiều mà giá không giảm = *có lực đỡ*; mua nhiều mà giá không lên = *có lực chặn*; giảm với KL lớn = *cung áp đảo*; đóng cửa giá sàn thì KL thấp không đọc là cung cạn. Kèm biên độ ngày, sáng so với chiều, lệnh lớn. Chưa kiểm chứng (nguồn không có lịch sử), không vào luật mua, không lưu lại: phiên sau có dữ liệu mới thì đánh giá cũ mất.
+Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo 10 cp nên app nhân 10); chỉ có dữ liệu hôm nay nên **chỉ để xem**, không dùng cho luật mua hay backtest; app tự lưu lại số tổng của mỗi phiên (xem dưới). Lệnh ATO/ATC không có chiều mua/bán nên không tính vào chủ động. Nguồn lỗi thì thẻ báo lỗi, phần khác của trang không ảnh hưởng.
+**Đánh giá riêng phiên hôm nay** (`core/tape.py`, `review`, hiện sau 15h): so bên chủ động (mua chủ động ≥ 60% / ≤ 40%) với kết quả giá (±0,5%) và KL so với TB 20 phiên (lớn ≥ 1,2 / nhỏ ≤ 0,8). Ví dụ: bán nhiều mà giá không giảm = *có lực đỡ*; mua nhiều mà giá không lên = *có lực chặn*; giảm với KL lớn = *cung áp đảo*; đóng cửa giá sàn thì KL thấp không đọc là cung cạn. Kèm biên độ ngày, sáng so với chiều, lệnh lớn. Chưa kiểm chứng được (nguồn không có lịch sử), không vào luật mua. Khi trái với ô 10 phiên thì ưu tiên ô 10 phiên.
+
+**Cung cầu 10 phiên gần nhất** (`core/tape.py`, `span`; luôn hiện, cả trong giờ giao dịch): tính từ nến ngày của 10 phiên đã đóng cửa. Sau 15h có ngay phiên hôm nay, không phải chờ lần quét 15:30. So KL dồn vào phiên tăng (≥ 60%) hay phiên giảm (≤ 40% nằm ở phiên tăng) với giá sau 10 phiên (±2%), ra cùng các kết luận như trên (*bên mua thắng*, *có lực đỡ*, *có lực chặn*…). Kèm 10 cột KL, vị trí giá trong biên độ 10 phiên, và câu kể lại lịch sử của đúng kết luận đó. Chỉ để hiểu tình hình, không vào luật mua.
+
+**Vì sao 10 phiên?** Đo trên mọi mã đủ thanh khoản, 06/2019–12/2026 (`.venv\Scripts\python -m app.tape_bt`, dưới 1 phút, chỉ in ra). Hai cột cuối: giá 10 phiên sau hơn / kém trung bình các mã đủ thanh khoản cùng ngày bao nhiêu %, 2019–23 / 2024–26, chưa trừ phí.
+
+| Gộp mấy phiên | Kết luận đổi ngay hôm sau | Sau "bên mua thắng" | Sau "bên bán thắng" |
+|---|---|---|---|
+| 1 | 65% | +0,03 / −0,12 | −0,06 / −0,01 |
+| 3 | 53% | +0,15 / −0,02 | −0,10 / −0,07 |
+| 5 | 47% | +0,31 / +0,10 | −0,28 / −0,12 |
+| 8 | 41% | +0,41 / +0,18 | −0,48 / −0,16 |
+| **10** | 37% | **+0,44 / +0,20** | **−0,44 / −0,20** |
+| 15 | 32% | +0,41 / +0,21 | −0,27 / −0,19 |
+| 20 | 28% | +0,35 / +0,30 | −0,17 / −0,13 |
+| 30 | 22% | +0,28 / +0,34 | −0,03 / −0,04 |
+
+- Một phiên thì chưa nói được gì: bên nào thắng, giá sau đó cũng như nhau. Gộp 8–10 phiên thì hai bên tách nhau rõ nhất, lâu hơn thì yếu dần.
+- Gộp 10 phiên vẫn **không đủ để đoán từng mã**: sau "bên mua thắng" chỉ 50,4% số lần giá hơn mã trung vị cùng ngày, sau "bên bán thắng" là 48,8%. Các kết luận *có lực đỡ*, *có lực chặn*, *cân bằng* không hơn kém rõ ràng, thẻ ghi đúng như vậy.
+- Số trong câu lịch sử nằm ở `tape.PAST`; chạy lại `app.tape_bt` mà số đổi nhiều thì sửa ở đó.
+
+**Lưu khớp lệnh mỗi phiên** (bảng `tape_daily`, từ 22/12/2026): KL mua / bán chủ động và lệnh lớn của phiên đã đóng cửa. Lưu ở cuối mỗi lần quét đầy đủ bằng `scan.bat` hoặc task 15:30 (mã theo dõi và mã GT TB20 ≥ 10 tỷ, sau khi đã gửi Telegram và sao lưu), và khi mở trang mã sau 15h. Nút **Quét lại** trên web không lưu. Có từ 5/10 phiên thì ô trên hiện thêm **mua chủ động cả đợt**; số này chưa kiểm chứng được nên không tham gia kết luận. Ước tính cần khoảng 2 năm dữ liệu mới kiểm chứng được (nếu nó mạnh ngang số đo bằng nến ngày).
+Tải lần lượt từng mã, nghỉ 2 giây, khoảng 4 phút. **Đừng tải dồn:** ngày 22/12/2026 thử 4 luồng cùng lúc thì sau khoảng 80 mã VPS chặn kết nối từ máy chừng 5 phút, thẻ Khớp lệnh và bảng Kiểm tra trước khi mua cũng mất dữ liệu theo. Ba mã lỗi liên tiếp thì app tự dừng; chạy lại `scan.bat` ngay tối đó thì lưu tiếp phần còn thiếu.
 
 ### Sổ lệnh thử nghiệm: tự mua lúc 14h10–14h29 (`intraday.auto_buy`, `core/paper.py`)
 
@@ -170,7 +200,7 @@ Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo
 - Ghi thêm các yếu tố để phân tích sau: đèn, lời/lỗ, KL đã khớp / TB20, vị trí giá trong phiên.
 - Đèn đỏ vẫn mua, để đo xem mua lúc đèn đỏ có đáng không.
 - Mỗi mã báo và mua tối đa 1 lần/ngày. Không mua chồng khi lệnh cũ của mã đó chưa bán hết: mã sổ đang giữ mà đạt điều kiện thì vẫn báo (🔔), chỉ không mua thêm.
-- Báo Telegram, reo chuông trên web và hiện ở thẻ "Trong phiên hôm nay" trên trang chủ (📒 = app vừa mua thử). Tin Telegram và bảng Kiểm tra trước khi mua có dòng ⚠️ ghi lịch sử của luật (% thắng, R TB hai giai đoạn): luật chỉ lãi nhẹ ở 2019–23 và lỗ ở 2024–26, nên chưa nên mua theo bằng tiền thật.
+- Báo Telegram, reo chuông trên web và hiện ở thẻ "Trong phiên hôm nay" trên trang chủ (biểu tượng quyển sổ, 📒 trên Telegram = app vừa mua thử). Tin Telegram và bảng Kiểm tra trước khi mua có dòng ⚠️ ghi lịch sử của luật (% thắng, R TB hai giai đoạn): luật chỉ lãi nhẹ ở 2019–23 và lỗ ở 2024–26, nên chưa nên mua theo bằng tiền thật.
 
 **Bán theo luật** (`positions.simulate`, cùng luật với backtest):
 - Đóng cửa dưới cắt lỗ thì bán phiên sau, có tính T+2.
@@ -209,7 +239,7 @@ Tin Telegram lúc 15:30 có mục "Sổ thử nghiệm" liệt kê các lệnh v
 
 Biểu đồ trên trang mã có 2 khung nến **Ngày / Tuần**, vẽ toàn bộ lịch sử (kéo/cuộn để xem cũ hơn). Khung chỉ đổi cách vẽ. Phân tích, mốc Wyckoff và kế hoạch vẫn tính theo ngày trên cửa sổ 420 ngày. Muốn có lịch sử dài thì chạy `app.backtest --backfill` trước.
 
-**Kênh song song** (nút **⫽ Kênh song song**): bấm 2 điểm để vẽ đường chính (ví dụ 2 đáy), bấm điểm thứ 3 để đặt đường song song (ví dụ 1 đỉnh); Esc để hủy. Kênh có đường giữa, kéo dài về phía trước, lưu trong trình duyệt theo mã + khung. Dưới biểu đồ mỗi kênh có:
+**Kênh song song** (nút **Kênh song song**): bấm 2 điểm để vẽ đường chính (ví dụ 2 đáy), bấm điểm thứ 3 để đặt đường song song (ví dụ 1 đỉnh); Esc để hủy. Kênh có đường giữa, kéo dài về phía trước, lưu trong trình duyệt theo mã + khung. Dưới biểu đồ mỗi kênh có:
 - cạnh dưới/trên, giá ở bao nhiêu % kênh, độ dốc; tiềm năng tới cạnh trên/dưới, lời/lỗ (cắt lỗ dưới cạnh dưới 3%), mục tiêu bứt = cạnh trên + độ cao kênh;
 - **Wyckoff theo kênh** (`frontend/lib/channelWyckoff.ts`): cạnh dưới = hỗ trợ, cạnh trên = kháng cự; mỗi lượt chạm/xuyên cạnh được gắn nhãn (mở đầu ở cạnh dưới = tích lũy: SC, AR, ST, Spring, Test, UT, SOS, LPS; ở cạnh trên = phân phối: BC, AR, ST, UTAD, SOW, LPSY), tô dải Pha A–E và kết luận pha hiện tại. Luật đơn giản hóa, chưa backtest;
 - nút **Phân tích Wyckoff khoảng này**: chạy phân tích của app trong khoảng từ điểm đầu kênh tới phiên mới nhất (xem dưới).
@@ -230,7 +260,7 @@ Link trang có `?from=…&at=…` nên tải lại hay chia sẻ vẫn đúng kh
 - Chỉ vẽ khi kế hoạch có vùng vào, cắt lỗ và mục tiêu cao hơn điểm vào (không vẽ cho "Không vào", "Đang tăng (Pha E)").
 - Đây là minh họa kế hoạch, không phải dự báo. Khi xem phiên cũ, kịch bản nằm đè lên nến thực tế để so.
 - Dưới kịch bản có **tỷ lệ lịch sử** của loại kế hoạch đó (chạm T1, cắt lỗ, hết thời gian, R TB và KTC95%), lấy từ lần chạy `app.backtest` đầy đủ gần nhất (bảng `backtest_stats`). Chạy backtest lại khi đổi luật để số liệu khớp.
-- Mục Kế hoạch giao dịch có thẻ **"Lịch sử: lệnh … đã khớp đi theo kịch bản nào?"**: cùng các lệnh backtest đó, tách theo màu đèn lúc báo (ưu tiên màu đèn của phiên đang xem, nhóm dưới 30 lệnh thì dùng "mọi đèn"), kèm R TB và KTC95% từng màu (bảng `scenario_stats`). Chỉ đếm lệnh **đã khớp vùng vào và đã đóng**, nên dòng "mọi đèn" trùng số với dòng thống kê dưới biểu đồ. (Bản trước đếm mọi phiên có kế hoạch kể cả khi không khớp lệnh, mẫu chồng lên nhau, nên ra số khác hẳn backtest – đã bỏ.)
+- Mục Kế hoạch giao dịch có phần **"Trước đây, lệnh … đã khớp đi theo kịch bản nào?"**: cùng các lệnh backtest đó, tách theo màu đèn lúc báo (ưu tiên màu đèn của phiên đang xem, nhóm dưới 30 lệnh thì dùng "mọi đèn"), kèm R TB và KTC95% từng màu (bảng `scenario_stats`). Chỉ đếm lệnh **đã khớp vùng vào và đã đóng**, nên dòng "mọi đèn" trùng số với dòng thống kê dưới biểu đồ. (Bản trước đếm mọi phiên có kế hoạch kể cả khi không khớp lệnh, mẫu chồng lên nhau, nên ra số khác hẳn backtest – đã bỏ.)
 
 **MCDX Plus** (nút *MCDX* trên biểu đồ trang mã, cột *Banker* trên Tổng quan; `core/mcdx.py`): cột chồng 0–20 = 100%: đỏ *banker* = 1,5 × (RSI 50 phiên − 50), vàng *hot money* = 0,7 × (RSI 40 phiên − 30), kẹp trong 0–20, xanh *nhỏ lẻ* = phần còn lại; đường đen = TB 10 phiên của banker. RSI kiểu Wilder như TradingView. Cột Banker (% của cột, ▲▼ so với 5 phiên trước) tính lúc quét cuối ngày. Thực chất là RSI tách tầng, không phải dữ liệu lệnh theo nhà đầu tư.
 Kiểm chứng 28/11/2026 (`--compare`, 1.304 lệnh đã đóng): banker đang tăng / banker > 0 tách được lệnh tốt hơn ở cả hai giai đoạn khi đứng riêng, nhưng **trong các lệnh luật ẩn theo đèn đã giữ lại** thì không: banker đang tăng 2019–23 +0,47R so với +0,58R (không tăng), 2024–26 +0,05R so với −0,26R; banker ≥ 50% 2019–23 +0,30R so với +0,63R, 2024–26 +0,13R so với −0,11R. Không qua được cả hai giai đoạn nên chưa đưa vào luật báo mua; chỉ để xem bối cảnh.
@@ -257,7 +287,7 @@ Chưa trừ phí, chỉ có mã đang niêm yết, và ngưỡng chọn trên ch
 - Tin Telegram tối (15h30) có mục **💎 Cơ bản tốt** gồm cả hai danh sách. Trong phiên, task Wyckoff Intraday (14h10–14h29) báo **💎 Cơ bản tốt bùng nổ hôm nay** khi KL đã khớp ≥ 2 × TB20, mỗi mã 1 lần/ngày.
 - Chỉ là gợi ý chú ý, không vào sổ thử nghiệm. Ngày bùng nổ là SOS: theo luật, điểm mua đẹp là nhịp lùi KL thấp sau đó; nếu vào ngay thì chỉ thăm dò ≤ 1/3.
 
-**Khối ngoại** (trang mã, chỉ cổ phiếu): cột giá trị mua ròng từng phiên (tỷ đồng) + **đường lũy kế** (trục trái: đi lên đều khi giá ở đáy vùng là gom, đi xuống khi giá lên gần trần là xả), chọn **Theo vùng** (mặc định: từ đáy vùng Wyckoff SC tới nay, lấy đủ số phiên dù vùng dài hơn 1 năm) hoặc **10 / 30 / 50 / 90 / 250 phiên**, kèm tổng ròng, tổng mua/bán, số phiên mua/bán ròng và room còn lại. Chỉ để xem bối cảnh: backtest không thấy lọc theo khối ngoại giúp chọn lệnh tốt hơn.
+**Khối ngoại** (trang mã, chỉ cổ phiếu): hai tầng, trên là **đường lũy kế** (trục trái: đi lên đều khi giá ở đáy vùng là gom, đi xuống khi giá lên gần trần là xả), dưới là cột mua ròng từng phiên (trục phải, tỷ đồng); chọn **Theo vùng** (mặc định: từ đáy vùng Wyckoff SC tới nay, lấy đủ số phiên dù vùng dài hơn 1 năm) hoặc **10 / 30 / 50 / 90 / 250 phiên**, kèm tổng ròng, tổng mua/bán, số phiên mua/bán ròng và room còn lại. Chỉ để xem bối cảnh: backtest không thấy lọc theo khối ngoại giúp chọn lệnh tốt hơn.
 
 **Tự doanh CTCK** (nút *Tự doanh* trên cùng thẻ): giá trị mua/bán của tự doanh các công ty chứng khoán theo mã, cùng các khung và đường lũy kế. Nguồn CafeF (API không chính thức) chỉ có ~1 năm gần nhất và chỉ có dòng cho phiên tự doanh có giao dịch: phiên giao dịch không có dòng tính là 0, phiên ngoài khoảng nguồn có dữ liệu thì bỏ. Tải khi mở trang mã, lưu bảng `prop_trade` / `prop_meta`, chỉ tải lại khi có thể có phiên mới. Chưa kiểm chứng bằng backtest (nguồn quá ngắn). Dữ liệu từ VNDirect finfo `/foreigns` (API không chính thức), tải khi mở trang mã rồi lưu bảng `foreign_trade`; chỉ tải lại khi có phiên giá mới. Khi xem phiên cũ thì lấy 90 phiên tới ngày đó. Số liệu có thể lệch đôi chút so với nguồn khác (cách tính thỏa thuận).
 
@@ -265,7 +295,7 @@ Chưa trừ phí, chỉ có mã đang niêm yết, và ngưỡng chọn trên ch
 
 **Ngành dẫn dắt** (thẻ trên Tổng quan): mỗi ngành ICB có ít nhất 3 mã GT ≥ 10 tỷ, trung vị RS20/RS60 so với VNINDEX, % mã ở Pha D/sát trần, tổng khối ngoại 10 phiên. Sắp xếp theo từng cột; bấm một ngành để lọc bảng mã theo ngành đó. Tính lúc quét (bảng `sector_stats`), xem lại được theo phiên. Chỉ để xem bối cảnh: `app.backtest --compare` không thấy lọc theo ngành mạnh giúp chọn mã tốt hơn.
 
-Trang **Tổng quan** có cột **NN 10p (tỷ)**: khối ngoại mua ròng 10 phiên tới phiên quét, sắp xếp được. Lần quét cuối ngày tải khối ngoại cho các mã có GT TB20 ≥ 1 tỷ (khoảng 240 mã, thêm khoảng 10 giây). Hiện "–" khi mã kém thanh khoản hoặc nguồn chưa có số liệu của đúng phiên quét.
+Trang **Tổng quan** có cột **NN 10p** (tỷ đồng): khối ngoại mua ròng 10 phiên tới phiên quét, sắp xếp được. Lần quét cuối ngày tải khối ngoại cho các mã có GT TB20 ≥ 1 tỷ (khoảng 240 mã, thêm khoảng 10 giây). Hiện "–" khi mã kém thanh khoản hoặc nguồn chưa có số liệu của đúng phiên quét.
 
 ## Top 10 tiềm năng (trang `/top`, `core/rank.py`)
 Bảng xếp hạng **để tham khảo, không phải luật mua mới**: tín hiệu, luật ẩn theo đèn, kế hoạch giao dịch và tự mua thử nghiệm không đổi.
@@ -288,7 +318,7 @@ Vì sao: đo riêng từng tiêu chí trên lịch sử 2019–2026 (đầu mỗ
 
 - **Danh sách mặc định: mọi mã được xếp hạng** (trang, tin Telegram và lịch sử Top 10; từ 22/12/2026, trước đó chỉ xếp trong 4 điểm vào đẹp). Lý do: giữ 60 phiên và không mua lúc đèn đỏ thì mọi mã được +18,4%/năm, 4 điểm vào +12,0%/năm (hơn rõ ở 2019–23, ngang nhau ở 2024–26).
 - **Lọc điểm vào đẹp** (ô *Điểm vào* trên trang): Spring / chuẩn bị Spring (kế hoạch Spring/Test hoặc sát đáy SC ±5% chưa test), sát trần, vừa SOS phá trần (D-SOS, D sớm), D-LPS. Mã Spring nằm ở nhóm bị loại (B/C, dưới hỗ trợ) được chấm theo thang của nhóm được xếp để lọc được. Kiểm chứng 2019–2026, top 10 trong 4 điểm vào vượt TB thị trường mỗi 20 phiên: công thức mới +0,71% / +0,98%, cũ −0,42% / +1,32% (2019–23 / 2024–26); riêng nhóm sát trần và SOS phá trần hơn TB ở cả hai giai đoạn, Spring và D-LPS đứng riêng thì không.
-- **Tính lại sau mỗi phiên**: lần quét 15:30 (quét đủ mọi mã) chấm xong thì lưu cả bảng của phiên vào `rank_daily`; trong giờ giao dịch không tính. Trang hiện ▲▼/🆕 so với phiên trước hoặc 1 tuần trước (phiên quét thứ 5 trước đó), các mã **rời top** (kèm hạng hiện tại hoặc lý do) và số phiên mỗi mã nằm trong top trong 20 phiên gần nhất. Lần đầu (và máy D sau khi pull) chạy một lần `python -m app.rank_bt --daily` để lấp các phiên đã quét.
+- **Tính lại sau mỗi phiên**: lần quét 15:30 (quét đủ mọi mã) chấm xong thì lưu cả bảng của phiên vào `rank_daily`; trong giờ giao dịch không tính. Trang hiện ▲▼ / nhãn *mới* so với phiên trước hoặc 1 tuần trước (phiên quét thứ 5 trước đó), các mã **rời top** (kèm hạng hiện tại hoặc lý do) và số phiên mỗi mã nằm trong top trong 20 phiên gần nhất. Lần đầu (và máy D sau khi pull) chạy một lần `python -m app.rank_bt --daily` để lấp các phiên đã quét.
 - **Tự doanh** tải lúc quét cho các mã GT ≥ 10 tỷ (`proprietary.sync_prop`), chấp nhận nguồn CafeF trễ ≤ 2 phiên; chỉ dùng cho mục Dòng tiền (tham khảo).
 - **Tin Telegram 15:30** có thêm đoạn `🏆 Top 10 tiềm năng` (mã · điểm, 🆕 = mới vào top, dòng *Rời top*, link trang `/top`); đèn đỏ thì ghi "chỉ để theo dõi". Khi Sổ Top 10 có việc cho phiên tới, và mỗi thứ 6, có thêm dòng `📗 Sổ Top 10 (giấy)`.
 - Danh sách có thể gồm mã **chưa có điểm mua** (vd đang tăng Pha E, mới tạo đáy): chờ nhịp lùi / vùng vào theo kế hoạch. Ô *Chỉ mã có điểm mua* trên trang để lọc. Phí + thuế + trượt giá ~1% mỗi lần mua–bán nên dùng để chọn mã nắm 1–3 tháng, không đổi liên tục.

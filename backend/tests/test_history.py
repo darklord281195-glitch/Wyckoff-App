@@ -96,6 +96,20 @@ def test_scan_latest_fills_mcdx_for_old_scans(tmp_path, monkeypatch):
     assert row["banker"] == want["banker"] and row["banker_label"] == want["label"]
 
 
+def test_scan_latest_gives_range_and_limit(tmp_path, monkeypatch):
+    """Bảng mã trên web cần vùng SC–AR (thước vị trí giá) và cờ trần/sàn (màu %); mã chưa có vùng thì để trống."""
+    conn = _db(tmp_path)
+    base = dict(tag="B/C", stage="BC", c=11.5, chg=6.9, liq=20, plan=None, mcdx=dict(banker=0))
+    for sym, more in (("TCH", dict(range=dict(sup=10.0, res=12.0), limit="up")), ("DPG", dict(range=None))):
+        conn.execute("INSERT INTO scan_results(date,sym,stage,data) VALUES (?,?,?,?)",
+                     ("2026-11-20", sym, "BC", json.dumps({**base, **more})))
+    conn.commit()
+    monkeypatch.setattr(api, "conn", conn)
+    rows = {r["sym"]: r for r in TestClient(api.app).get("/api/scan/latest?date=2026-11-20").json()["rows"]}
+    assert [rows["TCH"][k] for k in ("sup", "res", "limit")] == [10.0, 12.0, "up"]
+    assert [rows["DPG"][k] for k in ("sup", "res", "limit")] == [None, None, None]
+
+
 def test_symbol_range_limits_wyckoff_search(tmp_path, monkeypatch):
     conn = _db(tmp_path)
     monkeypatch.setattr(api, "conn", conn)

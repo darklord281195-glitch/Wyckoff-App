@@ -17,7 +17,7 @@ export type Analysis = {
   plan?: Plan | null; supply?: boolean;
   d: string; c: number; chg: number; v: number; vx: number | null; ma20: number; ma50: number; ma200: number | null;
   liq: number; pos52: number; rs5?: number | null; rs20?: number | null; rs60?: number | null;
-  tag: string; stage: string; extra?: string; weak_drop?: boolean; drop?: number; dist?: number;
+  tag: string; stage: string; extra?: string; weak_drop?: boolean; drop?: number; dist?: number; limit?: "up" | "dn" | null;
   range: { start: string; sup: number; res: number; creek?: number; sc_d: string; ar_d: string } | null;
   sos?: { d: string; v: number; vx: number | null } | null;
   events: WEvent[]; levels: Levels | Record<string, never>;
@@ -30,6 +30,8 @@ export type Row = {
   fund_good?: boolean; np_growth?: number | null; roe?: number | null;   // cơ bản tốt: có lãi, lãi tăng ≥ 15%, ROE ≥ 15%, nợ vay ≤ 1,5 lần VCSH
   sym: string; groups: string[]; floor: string | null; name: string | null; tag: string; stage: string; c: number; chg: number; liq: number;
   rs5: number | null; rs20: number | null; rs60: number | null; dist: number | null; extra: string;
+  limit?: "up" | "dn" | null;                  // đóng cửa giá trần / sàn
+  sup?: number | null; res?: number | null;    // đáy SC và trần AR của vùng tích lũy
   weak_drop: boolean; levels: Levels; pos52: number;
   ready: number | null; rr: number | null; plan_kind: string | null;
   entry_lo: number | null; entry_hi: number | null; stop: number | null; in_zone: boolean | null;
@@ -39,7 +41,8 @@ export type Row = {
   banker?: number | null; banker_chg5?: number | null;   // MCDX Plus: % cột của "tay to" (đỏ) và thay đổi 5 phiên
   banker_label?: string | null; banker_tone?: "good" | "warn" | "bad" | "info" | null;   // nhãn trạng thái MCDX
 };
-export type Market = { date: string; light: "green" | "yellow" | "red" | "?"; text: string; c: number; chg: number; tag: string };
+export type Market = { date: string; light: "green" | "yellow" | "red" | "?"; text: string; c: number; chg: number; tag: string;
+  breadth?: number | null };                   // % mã thanh khoản trên MA50
 export type Signal = { date: string; sym: string; kind: string; is_new: number; text: string };
 export type Ohlcv = { d: string; o: number; h: number; l: number; c: number; v: number };
 /** Lệnh đang giữ; các trường sau `note` do backend tính theo luật bán (positions.simulate). */
@@ -221,6 +224,8 @@ export const price = (x: number | null | undefined, unit: "pt" | "k" = "k") =>
 /** Giá thật lúc mua, khi giá đang hiện đã quy đổi theo cổ tức / chia cổ phiếu; chưa quy đổi thì rỗng. */
 export const paid = (px: number, adj?: number) => (adj && Math.abs(adj - 1) > 1e-6 ? ` (lúc mua ${price(px / adj)})` : "");
 export const pct = (x: number | null | undefined, d = 1) => (x == null ? "–" : (x > 0 ? "+" : "") + nf(d).format(x) + "%");
+/** Câu chữ của backend ghi mọi giá theo đồng; với chỉ số thì "1.679.170" thật ra là 1.679 điểm. */
+export const idxText = (s: string | null | undefined) => (s ?? "").replace(/\d{1,3}(?:\.\d{3}){2,}/g, (x) => num(+x.replace(/\./g, "") / 1000));
 export const day = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 export const fullDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 
@@ -254,6 +259,12 @@ export type Trade = { t: string; p: number; chg: number; v: number; side: string
 export type Trades = { at: string | null; n: number; total: number; buy: number; sell: number; buy_pct: number | null;
   delta: number; big_buy: number; big_sell: number; items: Trade[];
   /** đánh giá cung cầu cuối phiên (backend core/tape.py); null khi phiên chưa đóng cửa */
-  review: { date: string; tone: "good" | "warn" | "bad" | "info"; title: string; text: string; points: string[] } | null };
+  review: { date: string; tone: Tone; title: string; text: string; points: string[] } | null;
+  /** cung cầu gộp n phiên đã đóng cửa gần nhất (cùng file, span); null khi chưa đủ nến */
+  span: TapeSpan | null };
+export type Tone = "good" | "warn" | "bad" | "info";
+/** past = kết luận này trước đây dẫn tới gì, why = vì sao gộp n phiên; days: v triệu cp, vx = KL / TB20, buy_pct null khi chưa lưu khớp lệnh. */
+export type TapeSpan = { n: number; start: string; date: string; tone: Tone; title: string; text: string; points: string[]; past: string; why: string;
+  days: { d: string; chg: number; v: number; vx: number | null; buy_pct: number | null }[] };
 /** Bản xem lại sổ thử nghiệm mới nhất (/api/paper/review): date = YYYYMMDD, summary = tóm tắt Telegram, report = markdown. */
 export type PaperReview = { date: string; summary: string | null; report: string } | null;

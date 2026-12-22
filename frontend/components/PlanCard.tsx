@@ -1,15 +1,15 @@
 "use client";
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Plan, api, num, pct, price, type PortfolioRisk, type ScenarioStat, type Settings } from "@/lib/api";
+import PriceLadder, { type Rung } from "./PriceLadder";
 import ScenarioOdds from "./ScenarioOdds";
+import { Icon } from "./ui";
 
 const LS_KEY = "wyckoff-sizing";
 
 /** Văn bản backend ngăn ý bằng xuống dòng -> gạch đầu dòng (bản quét cũ không có xuống dòng thì thành 1 dòng). */
-const bullets = (s: string) => (
-  <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>{s.split("\n").map((x, i) => <li key={i}>{x}</li>)}</ul>
-);
+const bullets = (s: string) => <ul className="dots">{s.split("\n").map((x, i) => <li key={i}>{x}</li>)}</ul>;
 
 /** Kế hoạch giao dịch: vùng vào, cắt lỗ, mục tiêu Nhân–Quả, điểm sẵn sàng, tính khối lượng và ghi nhận lệnh mua. */
 /** readOnly: đang xem phiên cũ -> ẩn phần ghi nhận lệnh mua */
@@ -69,114 +69,100 @@ export default function PlanCard({ sym, plan, c, unit, readOnly, odds }: { sym: 
       setMsg("Đã ghi nhận.");
     } catch (e) { setMsg(String(e)); }
   };
+  const lo = plan.entry_lo, hi = plan.entry_hi;
+  const rungs: Rung[] = [
+    { k: "Giá", kind: "now", lo: c, right: lo == null || hi == null ? "" : c < lo ? `còn ${pct((lo / c - 1) * 100)} tới vùng vào` : c > hi ? `trên vùng vào ${pct((c / hi - 1) * 100)}` : "đang trong vùng vào" },
+    ...plan.targets.map((t): Rung => ({ k: t.k, kind: "target", lo: t.price, note: t.basis,
+      right: <>{t.k === plan.main_target && <span className="tag" style={{ marginRight: 8 }}>mục tiêu chính</span>}{pct(t.pct)} · lời/lỗ {t.rr != null ? num(t.rr, 1) : "–"}</> })),
+    ...(lo != null && hi != null ? [{ k: "Vùng vào", kind: "zone", lo, hi } as Rung] : []),
+    ...(plan.stop != null ? [{ k: "Cắt lỗ", kind: "stop", lo: plan.stop, right: pct(plan.risk_pct), note: plan.stop_reason } as Rung] : []),
+  ];
 
   return (
-    <section className="card" style={{ display: "grid", gap: 14 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>Kế hoạch giao dịch · <span className="pill">{plan.kind}</span></h2>
-        <span className="muted">Điểm sẵn sàng <b style={{ color: "var(--fg)" }}>{plan.ready?.score ?? "–"}</b>/100</span>
-      </div>
-      <p style={{ margin: 0 }}>{plan.trigger}</p>
-      {(plan.steps?.length || plan.cancel) ? (
-        <div style={{ borderLeft: "3px solid var(--up)", paddingLeft: 12 }}>
-          <b>Kịch bản mua đẹp</b>
-          {plan.steps?.length ? <ol style={{ margin: "4px 0 0", paddingLeft: 20 }}>
-            {plan.steps.map((s, i) => <li key={i} className={i === 0 && plan.selloff ? "down" : ""}>{s}</li>)}</ol> : null}
-          {plan.cancel && <><p style={{ margin: "6px 0 0" }}><b>Hủy kịch bản khi</b> (một trong các điều sau):</p>{bullets(plan.cancel)}</>}
-          {plan.timing && <><p style={{ margin: "6px 0 0" }}><b>Giờ vào lệnh</b></p>{bullets(plan.timing)}</>}
+    <section className="card stackv" style={{ gap: 20 }}>
+      <div className="head"><h2>Kế hoạch giao dịch</h2>{plan.kind && <span className="pill lg">{plan.kind}</span>}</div>
+      <p className="lead">{plan.trigger}</p>
+
+      <div className="cols" style={{ gap: 28 }}>
+        <div className="stackv" style={{ gap: 8 }}>
+          <PriceLadder rungs={rungs} unit={unit} />
+          <p className="muted small">
+            {entry && <>% của mục tiêu và cắt lỗ tính từ giữa vùng vào ({price(entry, unit)}). </>}
+            Cắt lỗ theo thời gian: sau {plan.time_stop} phiên mà giá chưa chạm T1.
+          </p>
+          {plan.cause && <p className="muted small">
+            Nhân: {plan.cause.cols} cột P&F (ô {num(plan.cause.box, 2)}, đảo 3 ô) → Quả ≈ {price(plan.cause.width, unit)}.</p>}
         </div>
-      ) : null}
-      <div style={{ borderLeft: "3px solid var(--down)", paddingLeft: 12 }}>
-        <b>Kế hoạch bán</b>
-        {plan.take && <><p style={{ margin: "4px 0 0" }}><b className="up">Chốt lời</b></p>{bullets(plan.take)}</>}
-        {plan.take && <p style={{ margin: "6px 0 0" }}><b className="down">Cắt lỗ / thoát</b></p>}
-        {bullets(plan.exit)}
+        <div className="stackv" style={{ gap: 16 }}>
+          {plan.steps?.length ? <div className="stackv" style={{ gap: 10 }}>
+            <h3>Kịch bản mua đẹp</h3>
+            <ol className="steps">{plan.steps.map((s, i) => <li key={i}><span className={i === 0 && plan.selloff ? "down" : ""}>{s}</span></li>)}</ol>
+          </div> : null}
+          {plan.cancel && <div className="stackv" style={{ gap: 6 }}><h3>Hủy kịch bản khi có một trong các điều sau</h3>{bullets(plan.cancel)}</div>}
+          {plan.timing && <div className="stackv" style={{ gap: 6 }}><h3>Giờ vào lệnh</h3>{bullets(plan.timing)}</div>}
+        </div>
       </div>
+
+      <div className="cols eq">
+        {plan.take && <div className="panel good"><h3 className="up"><Icon name="coins" />Chốt lời</h3>{bullets(plan.take)}</div>}
+        <div className="panel bad"><h3 className="down"><Icon name="out" />Cắt lỗ / thoát</h3>{bullets(plan.exit)}</div>
+      </div>
+
       {odds && <ScenarioOdds plan={plan} light={odds.light} rows={odds.rows} />}
 
-      <div className="grid2">
-        <div className="tbl">
-          <table style={{ minWidth: 460 }}>
-            <tbody>
-              <tr><td className="muted">Vùng vào</td>
-                <td className="n">{plan.entry_lo ? `${price(plan.entry_lo, unit)} – ${price(plan.entry_hi, unit)}` : "–"}
-                  {plan.in_zone ? " 🎯 giá đang trong vùng" : ""}</td></tr>
-              <tr><td className="muted">Cắt lỗ</td>
-                <td><span className="n down">{price(plan.stop, unit)}</span> <span className="muted">({pct(plan.risk_pct)})</span><br />
-                  <span className="muted" style={{ whiteSpace: "normal" }}>{plan.stop_reason}</span></td></tr>
-              <tr><td className="muted">Cắt lỗ theo thời gian</td>
-                <td style={{ whiteSpace: "normal" }}>Sau {plan.time_stop} phiên mà giá chưa chạm T1</td></tr>
-              {plan.targets.map((t) => (
-                <tr key={t.k}>
-                  <td className="muted">{t.k}{t.k === plan.main_target ? " ⭐" : ""}</td>
-                  <td><span className="n up">{price(t.price, unit)}</span>{" "}
-                    <span className="muted">({pct(t.pct)} · lời/lỗ {t.rr != null ? num(t.rr, 1) : "–"})</span><br />
-                    <span className="muted" style={{ whiteSpace: "normal" }}>{t.basis}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="cols eq">
+        <div className="panel">
+          <h3>Tính khối lượng</h3>
+          <div className="row">
+            <label className="field">Vốn <input id="capital" type="number" value={capital} min={1}
+              onChange={(e) => setCapital(+e.target.value)} style={{ width: 92 }} /> triệu</label>
+            <label className="field">Rủi ro <input id="risk" type="number" value={riskPct} min={0.1} step={0.1}
+              onChange={(e) => setRiskPct(+e.target.value)} style={{ width: 72 }} /> %/lệnh</label>
+          </div>
+          {unit === "k" && entry && perShare && factor === 0 ? <p><b className="down">Đèn đỏ: không mở lệnh mới</b> <span className="muted">(backtest kỳ vọng âm). Số cp gợi ý hiện lại khi đèn chuyển vàng hoặc xanh.</span></p>
+          : unit === "k" && entry && perShare ? (
+            <dl className="kv" style={{ marginTop: 4 }}>
+              {factor < 1 && <><dt>Theo đèn</dt><dd className="warn txt">Đèn vàng: rủi ro giảm còn {num(effPct, 2)}%/lệnh</dd></>}
+              <dt>Lỗ tối đa</dt><dd>{num(maxLoss / 1e6, 2)} triệu</dd>
+              <dt>Số cp gợi ý</dt><dd><b>{num(shares)} cp</b> · bước đầu 1/3: {num(Math.floor(shares / 300) * 100)} cp</dd>
+              <dt>Nếu dính T+2</dt><dd className="muted txt">
+                bị đạp gấp đôi khoảng cắt lỗ khi chưa bán được: lỗ ≈ {num(maxLoss * 2 / 1e6, 2)} triệu</dd>
+              <dt>Giá trị lệnh</dt><dd>{num(value / 1e6, 1)} triệu ({num(value / (capital * 1e6) * 100)}% vốn)</dd>
+              {risk && heatAfter != null && factor > 0 && <><dt>Rủi ro danh mục</dt>
+                <dd className={heatAfter > risk.max_heat ? "down" : ""}>
+                  {num(risk.heat, 1)}% → {num(heatAfter, 1)}% vốn (ngưỡng {num(risk.max_heat, 1)}%)
+                  {heatAfter > risk.max_heat ? " · vượt ngưỡng, nên không vào" : ""}</dd></>}
+            </dl>
+          ) : <p className="muted">Chưa có điểm vào để tính.</p>}
         </div>
-
-        <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
-          <div>
-            <b>Tính khối lượng</b>
-            <div className="row" style={{ marginTop: 6 }}>
-              <label className="muted">Vốn <input id="capital" type="number" value={capital} min={1}
-                onChange={(e) => setCapital(+e.target.value)} style={{ width: 90 }} /> triệu</label>
-              <label className="muted">Rủi ro <input id="risk" type="number" value={riskPct} min={0.1} step={0.1}
-                onChange={(e) => setRiskPct(+e.target.value)} style={{ width: 70 }} /> %/lệnh</label>
+        {!readOnly && <div className="panel">
+            <h3>Đã mua? Ghi lại để app theo dõi và báo khi cần bán</h3>
+            <div className="buy-form">
+              <label className="field">Giá mua <input id="buy-px" type="number" value={buyVnd} min={1} step={10} onChange={(e) => setBuyVnd(+e.target.value)} /> đ</label>
+              <label className="field">Số lượng <input id="buy-qty" type="number" value={buyQty} min={1} step={100}
+                placeholder={shares ? String(shares) : ""} onChange={(e) => setBuyQty(e.target.value)} /> cp</label>
+              <label className="field">Cắt lỗ <input id="buy-stop" type="number" value={buyStop} min={1} step={10}
+                placeholder={plan.stop ? String(Math.round(plan.stop * 1000)) : ""} onChange={(e) => setBuyStop(e.target.value)} /> đ</label>
+              <label className="field">Ngày <input id="buy-d" type="date" value={buyDate} onChange={(e) => setBuyDate(e.target.value)} /></label>
             </div>
-            {unit === "k" && entry && perShare ? (
-              <dl className="kv" style={{ marginTop: 8 }}>
-                {factor < 1 && <><dt>Theo đèn</dt><dd className="down" style={{ fontFamily: "inherit" }}>
-                  {factor === 0 ? "Đèn đỏ: không mở lệnh mới (backtest kỳ vọng âm)"
-                    : `Đèn vàng: rủi ro giảm còn ${num(effPct, 2)}%/lệnh`}</dd></>}
-                <dt>Lỗ tối đa</dt><dd>{num(maxLoss / 1e6, 2)} triệu</dd>
-                <dt>Số cp gợi ý</dt><dd>{num(shares)} cp · bước đầu 1/3: {num(Math.floor(shares / 300) * 100)} cp</dd>
-                <dt>Nếu dính T+2</dt><dd className="muted" style={{ fontFamily: "inherit" }}>
-                  bị đạp gấp đôi khoảng cắt lỗ khi chưa bán được: lỗ ≈ {num(maxLoss * 2 / 1e6, 2)} triệu</dd>
-                <dt>Giá trị lệnh</dt><dd>{num(value / 1e6, 1)} triệu ({num(value / (capital * 1e6) * 100)}% vốn)</dd>
-                {risk && heatAfter != null && factor > 0 && <><dt>Rủi ro danh mục</dt>
-                  <dd className={heatAfter > risk.max_heat ? "down" : ""}>
-                    {num(risk.heat, 1)}% → {num(heatAfter, 1)}% vốn (ngưỡng {num(risk.max_heat, 1)}%)
-                    {heatAfter > risk.max_heat ? " · vượt ngưỡng, nên không vào" : ""}</dd></>}
-              </dl>
-            ) : <p className="muted">Chưa có điểm vào để tính.</p>}
-            {!readOnly && <div className="row" style={{ marginTop: 8 }}>
-              <label className="muted">Giá mua <input id="buy-px" type="number" value={buyVnd} min={1} step={10}
-                onChange={(e) => setBuyVnd(+e.target.value)} style={{ width: 100 }} /> đ</label>
-              <label className="muted">Số lượng <input id="buy-qty" type="number" value={buyQty} min={1} step={100}
-                placeholder={shares ? String(shares) : ""} onChange={(e) => setBuyQty(e.target.value)} style={{ width: 90 }} /> cp</label>
-              <label className="muted">Cắt lỗ <input id="buy-stop" type="number" value={buyStop} min={1} step={10}
-                placeholder={plan.stop ? String(Math.round(plan.stop * 1000)) : ""}
-                onChange={(e) => setBuyStop(e.target.value)} style={{ width: 100 }} /> đ</label>
-              <label className="muted">Ngày <input id="buy-d" type="date" value={buyDate}
-                onChange={(e) => setBuyDate(e.target.value)} /></label>
+            <div className="row">
               <button className="btn primary" onClick={record} disabled={!plan.stop && !(+buyStop > 0)}>
                 Ghi nhận đã mua{qty ? ` ${num(qty)} cp` : ""}</button>
-            </div>}
-            {msg && <p className="muted" style={{ margin: "6px 0 0" }}>
-              {msg} {msg.startsWith("Đã") && <Link href="/watchlist">Xem ở Danh mục</Link>}</p>}
-          </div>
-          <div>
-            <b>Điểm sẵn sàng</b>
-            <dl className="kv" style={{ marginTop: 6 }}>
-              {parts.map(([k, v]) => (<Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>))}
-            </dl>
-          </div>
-        </div>
+              {msg && <span className="muted">{msg} {msg.startsWith("Đã") && <Link href="/watchlist" className="text">Xem ở Danh mục</Link>}</span>}
+            </div>
+          </div>}
       </div>
 
-      <div>
-        {plan.cause && <p className="muted" style={{ margin: "4px 0 0" }}>
-          Nhân: {plan.cause.cols} cột P&F (ô {num(plan.cause.box, 2)}, đảo 3 ô) → Quả ≈ {price(plan.cause.width, unit)}.
-        </p>}
-        {plan.notes.length > 0 && <ul className="sig" style={{ marginTop: 6 }}>{plan.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
-      </div>
-      <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-        Ước lượng tự động theo Wyckoff, không phải khuyến nghị đầu tư. Giá {price(c, unit)} tại phiên gần nhất.
-      </p>
+      {parts.length > 0 && <div className="stackv" style={{ gap: 8 }}>
+        <h3>Điểm sẵn sàng <span className="num" style={{ fontSize: 19 }}>{plan.ready?.score ?? "–"}<span className="muted" style={{ fontSize: 14, fontWeight: 400 }}>/100</span></span></h3>
+        <div className="parts">
+          {parts.map(([k, v]) => <div key={k} title={`${k}: ${v}/20 điểm`}><span className="small">{k}</span><b className="num">{v}<span className="muted" style={{ fontWeight: 400 }}>/20</span></b>
+            <span className="meter" style={{ height: 6 }}><span style={{ display: "block", height: "100%", width: `${(v / 20) * 100}%`, borderRadius: 4, background: "var(--accent)" }} /></span></div>)}
+        </div>
+      </div>}
+
+      {plan.notes.length > 0 && <ul className="dots muted">{plan.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+      <p className="muted small">Ước lượng tự động theo Wyckoff, không phải khuyến nghị đầu tư. Giá {price(c, unit)} tại phiên gần nhất.</p>
     </section>
   );
 }

@@ -1,15 +1,11 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { api, day, num, pct, price, type BuyCheck } from "@/lib/api";
+import PriceLadder, { type Rung } from "./PriceLadder";
+import { Icon, Lamps, Note, Stat, Stats } from "./ui";
 
-const TONE: Record<BuyCheck["verdict"], { bg: string; fg: string }> = {
-  buy: { bg: "rgba(20, 150, 106, .12)", fg: "var(--up)" },
-  half: { bg: "rgba(20, 150, 106, .12)", fg: "var(--up)" },
-  red: { bg: "rgba(210, 69, 59, .12)", fg: "var(--down)" },
-  wait: { bg: "rgba(214, 158, 46, .15)", fg: "var(--warn)" },
-  no: { bg: "var(--grid)", fg: "var(--fg)" },
-};
-const LIGHT_VN: Record<string, string> = { green: "xanh", yellow: "vàng", red: "đỏ" };
+const TONE: Record<BuyCheck["verdict"], string> = { buy: "good", half: "good", red: "bad", wait: "mid", no: "na" };
+const LIGHT_VN: Record<string, string> = { green: "đèn xanh", yellow: "đèn vàng", red: "đèn đỏ" };
 
 /** Giờ Việt Nam đang trong phiên (thứ 2–6, 9:00–15:00): tự kiểm tra lại mỗi phút. */
 export const inSession = () => {
@@ -44,53 +40,62 @@ export default function PreBuyCheck({ sym }: { sym: string }) {
     return () => { clearInterval(id); document.removeEventListener("visibilitychange", onShow); };
   }, [load]);
 
-  const tone = d ? TONE[d.verdict] : TONE.no;
   const s = d?.size;
   const friday = d ? new Date(d.d + "T00:00:00Z").getUTCDay() === 5 : false;
+  const used = d?.items.filter((x) => x.ok !== null) ?? [], skip = d?.items.filter((x) => x.ok === null) ?? [];
+  const must = used.filter((x) => !x.advisory), pass = must.filter((x) => x.ok).length;
+  const gap = (v: number) => (d ? pct((v / d.price - 1) * 100) : "");
+  const rungs: Rung[] = !d ? [] : [
+    { k: "Giá", kind: "now", lo: d.price, right: <>{pct(d.chg, 2)} hôm nay</> },
+    ...(d.t1 != null ? [{ k: "T1", kind: "target", lo: d.t1, right: gap(d.t1) } as Rung] : []),
+    ...(d.entry_lo != null && d.entry_hi != null ? [{ k: "Vùng mua", kind: "zone", lo: d.entry_lo, hi: d.entry_hi,
+      right: d.price < d.entry_lo ? gap(d.entry_lo) : d.price > d.entry_hi ? gap(d.entry_hi) : "giá đang ở đây" } as Rung] : []),
+    ...(d.stop != null ? [{ k: "Cắt lỗ", kind: "stop", lo: d.stop, right: gap(d.stop) } as Rung] : []),
+  ];
+
   return (
-    <section className="card" style={{ display: "grid", gap: 10 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>Kiểm tra trước khi mua</h2>
-        <span className="row muted" style={{ gap: 8, fontSize: 12.5 }}>
-          {d && <span>{d.live ? "phiên đang chạy" : `phiên ${day(d.d)}`} · lúc {d.at}</span>}
-          <button className="btn" onClick={load} disabled={busy}>{busy ? "Đang kiểm tra…" : "Kiểm tra lại"}</button>
-        </span>
+    <section className="card stackv">
+      <div className="head">
+        <h2>Kiểm tra trước khi mua</h2>
+        {d && <span className="sub">{d.live ? "phiên đang chạy" : `phiên ${day(d.d)}`} · lúc {d.at}</span>}
+        <div className="tools"><button className="btn sm" onClick={load} disabled={busy}><Icon name="refresh" size={14} />{busy ? "Đang kiểm tra…" : "Kiểm tra lại"}</button></div>
       </div>
-      {err && <p className="down" style={{ margin: 0 }}>Không kiểm tra được: {err}</p>}
-      {!d && !err && <p className="muted" style={{ margin: 0 }}>Đang lấy giá hôm nay…</p>}
-      {d && <>
-        <div style={{ padding: "10px 12px", borderRadius: 8, background: tone.bg, color: tone.fg, fontWeight: 600 }}>{d.text}</div>
-        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
-          {d.items.map((x) => (
-            <li key={x.key} style={{ display: "grid", gridTemplateColumns: "18px 1fr", gap: 8 }}>
-              <b className={x.ok === true ? "up" : x.ok === false && !x.advisory ? "down" : "muted"}
-                style={x.ok === false && x.advisory ? { color: "var(--warn)" } : undefined}
-                aria-label={x.ok === true ? "đạt" : x.ok === false ? (x.advisory ? "lưu ý" : "chưa đạt") : "không áp dụng"}>
-                {x.ok === true ? "✓" : x.ok === false ? (x.advisory ? "⚠" : "✗") : "–"}</b>
-              <span><span style={{ fontWeight: x.ok === false ? 600 : 400 }}>{x.label}</span>
-                {x.advisory && <span className="muted" style={{ fontSize: 12 }}> (tham khảo)</span>}
-                <span className="muted" style={{ fontSize: 12.5 }}> · {x.detail}</span></span>
-            </li>
-          ))}
-        </ul>
-        <p style={{ margin: 0 }}>
-          Giá {price(d.price)} <span className={(d.chg ?? 0) >= 0 ? "up" : "down"}>{pct(d.chg, 2)}</span> · đèn {LIGHT_VN[d.light] ?? d.light}
-          {d.stop != null && <> · cắt lỗ {price(d.stop)}</>}{d.t1 != null && <> · T1 {price(d.t1)}</>}
-        </p>
-        {s && (s.factor === 0
-          ? <p style={{ margin: 0 }}>Khối lượng: <b>0 cp</b>. Đèn đỏ: hệ số rủi ro 0, không mở lệnh mới.</p>
-          : <p style={{ margin: 0 }}>
-              Khối lượng: bước 1 <b>{num(s.step1)} cp</b> (~{num(s.step1 * d.price / 1000, 1)} triệu), đủ vị thế {num(s.shares)} cp
-              {" "}nếu các bước sau đạt · rủi ro tối đa {num(s.risk_money / 1e6, 2)} triệu (vốn × % rủi ro{s.factor < 1 ? ` × ${num(s.factor, 1)} theo đèn` : ""})
-              {" "}· cắt lỗ {pct(s.stop_pct)} · tổng rủi ro danh mục sau khi mua đủ{" "}
-              <b className={s.heat_after > s.max_heat ? "down" : ""}>{num(s.heat_after, 1)}%</b> / ngưỡng {num(s.max_heat, 1)}%
-              {d.positions.n >= d.positions.max_pos && <span className="down"> · đã giữ {d.positions.n}/{d.positions.max_pos} lệnh</span>}
-            </p>)}
-        <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          {d.note} Hàng về chiều T+2: bị đạp ngay thì lỗ thực tế có thể gấp đôi khoảng cắt lỗ{friday ? "; mua thứ 6 còn thêm rủi ro qua cuối tuần" : ""}.
-          {" "}Cùng luật với sổ lệnh thử nghiệm (app tự mua 14h10–14h29).
-        </p>
-      </>}
+      {err && <p className="down">Không kiểm tra được: {err}</p>}
+      {!d && !err && <p className="muted">Đang lấy giá hôm nay…</p>}
+      {d && <div className="check-grid">
+        <div className="stackv">
+          <div className={`verdict ${TONE[d.verdict]}`}><span style={{ flex: 1 }}>{d.text}</span>
+            <span className="num nowrap" style={{ fontWeight: 500 }} title="Số điều kiện bắt buộc đã đạt">đạt {pass}/{must.length}</span></div>
+          <ul className="checks">
+            {used.map((x) => (
+              <li key={x.key}>
+                <span className={`mark ${x.ok ? "good" : x.advisory ? "mid" : "bad"}`} aria-label={x.ok ? "đạt" : x.advisory ? "lưu ý" : "chưa đạt"}>
+                  <Icon name={x.ok ? "check" : x.advisory ? "alert" : "x"} size={14} /></span>
+                <span><span style={{ fontWeight: x.ok ? 500 : 600 }}>{x.label.replace(" (tham khảo)", "")}</span>
+                  <span className="sub2">{x.advisory ? "Tham khảo · " : ""}{x.detail}</span></span>
+              </li>
+            ))}
+          </ul>
+          {skip.length > 0 && <p className="muted small">Không xét với {d.kind ?? "kế hoạch này"}: {skip.map((x, i) => <span key={x.key} title={x.detail}>{i ? " · " : ""}{x.label}</span>)}.</p>}
+        </div>
+        <div className="stackv">
+          <PriceLadder rungs={rungs} small />
+          <p className="muted small">% bên phải tính từ giá <span className="num">{price(d.price)}</span>, thị trường đang <span className="nowrap"><Lamps light={d.light} /> {LIGHT_VN[d.light] ?? d.light}</span>.</p>
+          {s && s.factor === 0 && <div className="panel bad"><p><b>Khối lượng: 0 cp.</b> Đèn đỏ: hệ số rủi ro 0, không mở lệnh mới.</p></div>}
+        </div>
+      </div>}
+      {d && s && s.factor !== 0 && <Stats>
+        <Stat label="Mua bước 1" sub={`khoảng ${num(s.step1 * d.price / 1000, 1)} triệu`}>{num(s.step1)} cp</Stat>
+        <Stat label="Đủ vị thế" sub="nếu các bước sau đạt">{num(s.shares)} cp</Stat>
+        <Stat label="Rủi ro tối đa" sub={`vốn × % rủi ro${s.factor < 1 ? ` × ${num(s.factor, 1)} theo đèn` : ""}`}>{num(s.risk_money / 1e6, 2)} triệu</Stat>
+        <Stat label="Cắt lỗ" sub="so với giá hiện tại" tone="down">{pct(s.stop_pct)}</Stat>
+        <Stat label="Rủi ro danh mục sau khi mua đủ" tone={s.heat_after > s.max_heat ? "down" : ""}
+          sub={<>ngưỡng {num(s.max_heat, 1)}%{d.positions.n >= d.positions.max_pos && <span className="down"> · đã giữ {d.positions.n}/{d.positions.max_pos} lệnh</span>}</>}>{num(s.heat_after, 1)}%</Stat>
+      </Stats>}
+      {d && <Note title="Lưu ý khi vào lệnh" lead={d.note}>
+        <p>Hàng về chiều T+2: bị đạp ngay thì lỗ thực tế có thể gấp đôi khoảng cắt lỗ{friday ? "; mua thứ 6 còn thêm rủi ro qua cuối tuần" : ""}.
+          {" "}Cùng luật với sổ lệnh thử nghiệm (app tự mua 14h10–14h29).</p>
+      </Note>}
     </section>
   );
 }

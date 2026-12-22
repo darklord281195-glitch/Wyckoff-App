@@ -37,10 +37,13 @@ def summarize_trades(raw: list[dict]) -> dict:
                 items=items[::-1])
 
 
-def fetch_trades(sym: str) -> dict:
-    """Khớp lệnh hôm nay của một mã (chỉ để xem, nguồn không có lịch sử nên không dùng cho luật / backtest)."""
-    req = urllib.request.Request(TRADES_API.format(s=sym.upper()), headers=HEADERS)
-    return summarize_trades(json.load(urllib.request.urlopen(req, timeout=10)) or [])
+def fetch_trades(sym: str, http=None) -> dict:
+    """Khớp lệnh hôm nay của một mã (chỉ để xem, nguồn không có lịch sử nên không dùng cho luật / backtest).
+    http: httpx.Client khi tải nhiều mã liền nhau, để dùng chung một kết nối (xem tape.sync)."""
+    url = TRADES_API.format(s=sym.upper())
+    if http:
+        return summarize_trades(http.get(url).raise_for_status().json() or [])
+    return summarize_trades(json.load(urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=10)) or [])
 
 
 class Rows(list):

@@ -194,7 +194,8 @@ def scan_latest(group: str | None = None, date: str | None = None):
                          # % giá so với đáy SC, chỉ khi còn trong/quanh vùng tích lũy (chưa SOS)
                          sc=round((r["c"] / r["range"]["sup"] - 1) * 100, 1)
                          if r.get("range") and r["stage"] in ("BC", "below", "near") else None,
-                         vx=r.get("vx"),
+                         vx=r.get("vx"), limit=r.get("limit"),              # "up" / "dn" = đóng cửa giá trần / sàn
+                         sup=(r.get("range") or {}).get("sup"), res=(r.get("range") or {}).get("res"),   # vùng SC–AR
                          tag=r["tag"], stage=r["stage"], c=r["c"], chg=r["chg"],
                          liq=r["liq"], rs5=r.get("rs5"), rs20=r.get("rs20"), rs60=r.get("rs60"),
                          dist=r.get("dist"), extra=r.get("extra"), weak_drop=r.get("weak_drop"),
@@ -388,16 +389,18 @@ def health_get():
 
 
 @app.get("/api/symbols/{code}/trades")
-def symbol_trades(code: str):
+def symbol_trades(code: str, bg: BackgroundTasks):
     """Khớp lệnh hôm nay (VPS): từng lệnh mới nhất trước, mua / bán chủ động, delta, lệnh lớn; review = đánh giá cung cầu
-    khi phiên đã đóng cửa (None nếu chưa)."""
-    code = code.upper()
+    khi phiên đã đóng cửa (None nếu chưa); span = cung cầu gộp 10 phiên đã đóng cửa gần nhất (None nếu chưa đủ nến)."""
+    code, now = code.upper(), dt.datetime.now(VN_TZ)
     try:
         s = fetch_trades(code)
     except Exception as e:                       # nguồn không chính thức lỗi: báo rõ, không làm hỏng trang mã
         raise HTTPException(502, f"Không lấy được khớp lệnh: {e}")
-    return dict(s, review=tape.review(s, get_ohlcv(conn, code, 60, refresh=False), (listing(conn).get(code) or {}).get("floor"),
-                                      dt.datetime.now(VN_TZ)))
+    bars = get_ohlcv(conn, code, 90, refresh=False)
+    bg.add_task(tape.save, conn, code, s, now)            # ghi sau khi đã trả lời: đang quét thì phải chờ khóa DB
+    return dict(s, review=tape.review(s, bars, (listing(conn).get(code) or {}).get("floor"), now),
+                span=tape.span(bars, s, tape.load(conn, code), now))
 
 
 @app.get("/api/symbols/{code}/check")

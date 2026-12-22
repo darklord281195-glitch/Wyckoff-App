@@ -249,6 +249,131 @@ def test_tape_review():
     assert _tape(10.2, .3, .7, now=(22, 14, 50)) is None and _tape(10.2, .3, .7, now=(23, 8, 0))["date"] == "2026-12-22"
 
 
+def _span_bars(moves):
+    """25 phiên đứng giá 10, KL 1 triệu cp, rồi các phiên (% giá đổi, KL); phiên cuối là 21/12/2026."""
+    import datetime as dt
+    rows, c = [], 10.0
+    for chg, v in [(0, 1.0)] * 25 + moves:
+        c *= 1 + chg / 100
+        rows.append(dict(o=c, h=c * 1.01, l=c * 0.99, c=c, v=v))
+    return [dict(r, d=(dt.date(2026, 12, 21) - dt.timedelta(days=len(rows) - 1 - i)).isoformat()) for i, r in enumerate(rows)]
+
+
+def _raw_trades(ref, close, buy, sell, ms="1797925509094"):
+    """Khớp lệnh VPS của phiên 22/12: mua / bán chủ động (cp) rồi ATC ở giá `close`."""
+    row = lambda t, p, v, side: dict(time=t, lastPrice=p, lastVol=v / 10, side=side, change=abs(p - ref), cl="d" if p < ref else "i", sID=ms)
+    return [row("10:00:00", ref, buy, "B"), row("14:00:00", ref, sell, "S"), row("14:45:00", close, 1000, "")]
+
+
+def test_tape_span():
+    """Cung cầu gộp 10 phiên: KL dồn về phiên tăng hay phiên giảm + giá; chỉ dùng phiên đã đóng cửa."""
+    import datetime as dt
+    from app.core.data import summarize_trades
+    from app.core.tape import PAST, READ_SPAN, lean, span
+    at = lambda *a: dt.datetime(2026, 12, *a)
+    none, now = summarize_trades([]), at(21, 20, 0)
+    title = lambda moves: span(_span_bars(moves), none, {}, now)["title"]
+    up, down = [(2, 2.0)] * 6 + [(-1, .5)] * 4, [(-2, 2.0)] * 6 + [(1, .5)] * 4
+    r = span(_span_bars(up), none, {}, now)
+    assert (r["title"], r["tone"], len(r["days"]), r["start"], r["date"]) == ("Bên mua thắng", "good", 10, "2026-12-12", "2026-12-21")
+    assert r["points"][0].startswith("KL phiên tăng chiếm 86%: 6 phiên tăng (KL trung bình x") and "nhỉnh hơn trung bình" in r["past"]
+    still = span(_span_bars([(1, 1.0)] * 3 + [(0, 1.0)] * 2 + [(-1, 2.0)] * 5), none, {}, now)
+    assert still["points"][0].startswith("KL phiên tăng chiếm 23%: 3 phiên tăng (") and still["points"][0].endswith("), 2 phiên đứng giá.")
+    assert title(down) == "Bên bán thắng" and "kém trung bình" in span(_span_bars(down), none, {}, now)["past"]
+    assert title([(1, .5)] * 5 + [(-1, 2.0)] * 5) == "Có lực đỡ" and title([(1, 2.0)] * 5 + [(-1, .5)] * 5) == "Có lực chặn"
+    assert title([(1, 1.0)] * 5 + [(-1, 1.0)] * 5) == "Cung cầu cân bằng" and title([(-1, 1.5)] * 5 + [(-1, .1)] * 2 + [(.1, 3.0)] * 3) == "Nghiêng về bên bán"
+    assert span(_span_bars(up)[-9:], none, {}, now) is None and set(PAST) == set(READ_SPAN)
+    assert "không khác trung bình thị trường rõ ràng" in span(_span_bars([(1, 1.0)] * 5 + [(-1, 1.0)] * 5), none, {}, now)["past"]
+    assert lean(_span_bars(up), 34, 1)[:2] == ("sell", "down")                    # gộp 1 phiên: phiên cuối giảm 1%
+
+    half = _span_bars(up) + [dict(d="2026-12-22", o=9, h=9, l=9, c=9, v=.1)]        # quét giữa phiên 22/12: nến còn dở
+    assert span(half, none, {}, at(22, 14, 0))["date"] == "2026-12-21"
+    c = half[-2]["c"]
+    s = summarize_trades(_raw_trades(c, c * 1.05, 600_000, 400_000))
+    assert span(half, s, {}, at(22, 14, 50))["date"] == "2026-12-21"              # chưa tới 15h
+    r = span(half, s, {}, at(22, 15, 5))                                           # vừa đóng cửa, DB chưa quét lại: lấy nến từ khớp lệnh
+    assert (r["date"], r["days"][-1]["chg"], r["days"][-1]["buy_pct"], r["start"]) == ("2026-12-22", 5.0, 60, "2026-12-13")
+    lag = summarize_trades(_raw_trades(c * 1.1, c * 1.1, 600_000, 400_000))         # giá tham chiếu không nối tiếp DB (thiếu phiên / GDKHQ)
+    assert span(half[:-1], lag, {}, at(22, 15, 5))["date"] == "2026-12-21"
+
+    old = {f"2026-12-{d}": (70, 30) for d in range(12, 16)}                         # đã lưu 4 phiên, cộng phiên 22/12 là 4 phiên trong 10 phiên cuối
+    assert "mới lưu 4/10 phiên" in span(half, s, old, at(22, 15, 5))["points"][-1]
+    old["2026-12-16"] = (70, 30)
+    assert span(half[:-1], none, old, at(22, 8, 0))["points"][-1] == "Mua chủ động 70%, tính trên 5/10 phiên đã lưu khớp lệnh."
+
+
+def test_tape_bt_summarize():
+    """Đo số phiên cần gộp: hơn / kém trung bình các mã cùng ngày, tách giai đoạn, tỷ lệ đổi kết luận hôm sau."""
+    from app import tape_bt
+    up, down, n = ("buy", "up"), ("sell", "down"), len(tape_bt.WINDOWS)
+    rows = []
+    for d in ("2020-01-15", "2020-02-15", "2020-03-16"):
+        rows += [(d, 2.0, (up,) * n, (up,) * n)] * 10 + [(d, 0.0, (down,) * n, (up,) * n)] * 10
+    res = tape_bt.summarize(rows + [("2026-01-15", 9.0, (up,) * n, None)])           # ngày dưới 20 mã: không có mặt bằng để so
+    assert res["cell"][10, up, "2019–23"][:3] == (30, 1.0, 100.0) and res["cell"][10, down, "Tất cả"][:3] == (30, -1.0, 0.0)
+    assert (10, up, "2024–26") not in res["cell"] and res["flip"][10] == 50.0
+
+
+def test_tape_saved_each_session(tmp_path):
+    """Khớp lệnh mỗi phiên được lưu sau khi đóng cửa (nguồn chỉ giữ phiên gần nhất); đã có thì không tải lại."""
+    import datetime as dt
+    from app.core import tape
+    from app.core.data import summarize_trades
+    conn, calls = connect(tmp_path / "t.db"), []
+    at = lambda *a: dt.datetime(2026, 12, *a)
+    s = summarize_trades(_raw_trades(10, 10.2, 600_000, 400_000))
+
+    def fake(sym):
+        calls.append(sym)
+        if sym == "BAD":
+            raise OSError("lỗi mạng")
+        return summarize_trades([]) if sym == "NIL" else s                        # NIL: hôm nay không khớp lệnh nào
+    sync = lambda syms, now: tape.sync(conn, syms, "2026-12-22", now, fetcher=fake, pause=0)
+    assert sync(["AAA"], at(22, 14, 0)) == [] and not tape.load(conn, "AAA")       # đang trong phiên: khớp lệnh còn dở, không lưu
+    assert sync(["AAA", "BAD", "NIL"], at(22, 15, 30)) == ["BAD"]
+    assert tape.load(conn, "AAA") == {"2026-12-22": (600_000, 400_000)} and not tape.load(conn, "NIL")
+    calls.clear()
+    assert sync(["AAA"], at(22, 20, 0)) == [] and calls == []
+    assert sync(["BAD", "BAD", "BAD", "CCC", "DDD"], at(22, 20, 0)) == ["BAD", "BAD", "BAD", "CCC", "DDD"] and calls == ["BAD"] * 3   # bị chặn: dừng
+    tape.save(conn, "BBB", s, at(22, 14, 50))
+    assert not tape.load(conn, "BBB")                                              # chưa đóng cửa: chưa lưu
+    tape.save(conn, "BBB", s, at(22, 15, 1)); tape.save(conn, "BBB", s, at(23, 8, 0))
+    assert conn.execute("SELECT count(*), max(total) FROM tape_daily WHERE sym='BBB'").fetchone()[:] == (1, 1_001_000)
+
+
+def test_scan_saves_tape_of_liquid_and_watched(tmp_path, monkeypatch):
+    """Cuối lần quét: lưu mã theo dõi trước rồi tới mã đủ thanh khoản (lớn trước); chỉ khi phiên đã đóng cửa."""
+    import datetime as dt
+    import logging
+    from app import scan
+    from app.core import tape
+    from app.core.data import summarize_trades
+    conn, calls = connect(tmp_path / "t.db"), []
+    conn.executemany("INSERT INTO scan_results(date,sym,data) VALUES ('2026-12-22',?,?)",
+                     [(s, json.dumps(dict(liq=v))) for s, v in (("BIG", 500), ("MID", 50), ("LOW", 2), ("WAT", 3))] + [("VNINDEX", "null")])
+    conn.execute("INSERT INTO watchlist(sym) VALUES ('WAT')")
+    monkeypatch.setattr(tape.time, "sleep", lambda s: None)
+    monkeypatch.setattr(tape, "fetch_trades", lambda sym, http: calls.append(sym) or summarize_trades(_raw_trades(10, 10.2, 600_000, 400_000)))
+    for clock, want in ((dt.time(10), []), (dt.time(15, 31), ["WAT", "BIG", "MID"]), (dt.time(20), ["WAT", "BIG", "MID"])):    # 20h: đã đủ, không tải lại
+        monkeypatch.setattr(scan.health, "now_vn", lambda clock=clock: dt.datetime.combine(dt.date(2026, 12, 22), clock))
+        scan.save_tape(conn, "2026-12-22", logging.getLogger("test"))
+        assert calls == want and conn.execute("SELECT count(*) FROM tape_daily").fetchone()[0] == len(want)
+
+
+def test_trades_api_returns_span_and_saves(tmp_path, monkeypatch):
+    from app.core import tape
+    from app.core.data import summarize_trades
+    conn = connect(tmp_path / "t.db")
+    monkeypatch.setattr(api, "conn", conn)
+    bars = _span_bars([(2, 2.0)] * 6 + [(-1, .5)] * 4)
+    conn.executemany("INSERT INTO ohlcv(sym,d,o,h,l,c,v) VALUES ('AAA',?,?,?,?,?,?)", [(b["d"], b["o"], b["h"], b["l"], b["c"], b["v"]) for b in bars])
+    monkeypatch.setattr(api, "get_ohlcv", lambda conn, sym, days, refresh=False: bars)     # không phụ thuộc ngày chạy test
+    monkeypatch.setattr(api, "fetch_trades", lambda sym: summarize_trades(_raw_trades(bars[-1]["c"], bars[-1]["c"], 600_000, 400_000, ms="1766391309094")))
+    d = TestClient(api.app).get("/api/symbols/aaa/trades").json()                   # khớp lệnh của phiên cũ 22/12/2025: chắc chắn đã đóng cửa
+    assert d["n"] == 3 and d["review"]["date"] == "2025-12-22" and d["span"]["n"] == 10 and len(d["span"]["days"]) == 10
+    assert tape.load(conn, "AAA") == {"2025-12-22": (600_000, 400_000)}
+
+
 def test_fund_is_good():
     from app.core.fundamentals import is_good
     g = dict(np_ttm=100, np_growth=32.3, roe=22.9, debt_equity=None)

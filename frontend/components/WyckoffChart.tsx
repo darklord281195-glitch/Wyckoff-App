@@ -5,6 +5,8 @@ import {
 } from "lightweight-charts";
 import { api, num, pct, fullDate, price as fmtPrice, type Analysis, type Ohlcv, type Plan, type PlanStats, type Rs } from "@/lib/api";
 import { channelWyckoff } from "@/lib/channelWyckoff";
+import { useTheme } from "@/lib/theme";
+import { Icon, Note } from "./ui";
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 type Tf = "H" | "D" | "3D" | "W";
@@ -111,7 +113,14 @@ const SC_KEY = "wyckoff.scenario";                          // localStorage: b�
 const ICHI_KEY = "wyckoff.ichimoku";                        // localStorage: bật/tắt mây Ichimoku
 const ICHI_SHIFT = 26;
 const MA_KEY = "wyckoff.ma";                                // localStorage: bật/tắt MA20/50/200 trên giá
-const MAS: [number, string][] = [[20, "#0ea5e9"], [50, "#f59e0b"], [200, "#be185d"]];
+const MAS: [number, string][] = [[20, "--ma20"], [50, "--ma50"], [200, "--ma200"]];   // tên biến màu trong globals.css
+/** khung chung của biểu đồ giá và các khung phụ: font số thẳng cột, màu theo giao diện; khung phụ không lặp lại logo TradingView */
+const look = (sub = false) => ({
+  autoSize: true,
+  layout: { background: { type: ColorType.Solid, color: css("--surface") }, textColor: css("--muted"), fontFamily: css("--num"), fontSize: 13, attributionLogo: !sub },
+  grid: { vertLines: { color: css("--grid") }, horzLines: { color: css("--grid") } },
+  crosshair: { mode: CrosshairMode.Normal },
+});
 /** Ichimoku 9-26-52: Senkou A/B dời tới trước 26 nến (chỉ số có thể ≥ số nến), Chikou lùi 26 nến */
 export function ichimoku(rows: Ohlcv[]) {
   const n = rows.length, mid = (i: number, p: number) => {
@@ -232,6 +241,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
   /** phân tích Wyckoff trong khoảng [from, to] (ngày giao dịch), gọi từ thẻ kênh song song */
   onRange?: (from: string, to: string) => void;
 }) {
+  const theme = useTheme();                                    // đổi nền sáng / tối thì vẽ lại
   const box = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const [tf, setTf] = useState<Tf>("D");
@@ -438,12 +448,9 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
     const { rows, k } = view[tf];                     // k: khóa thời gian của mốc sự kiện trên khung đang xem
     if (!box.current || rows.length === 0) return;
     const muted = css("--muted"), grid = css("--grid"), accent = css("--accent");
-    const up = css("--up"), down = css("--down"), surface = css("--surface");
+    const up = css("--up-fill"), down = css("--down-fill"), surface = css("--surface");
     const chart: IChartApi = createChart(box.current, {
-      autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: surface }, textColor: muted, fontFamily: css("--font") },
-      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-      crosshair: { mode: CrosshairMode.Normal },
+      ...look(),
       rightPriceScale: { borderColor: grid, scaleMargins: { top: 0.08, bottom: 0.28 }, minimumWidth: 70 },   // = biểu đồ RSI/MACD để trục thời gian thẳng hàng
       timeScale: { borderColor: grid, timeVisible: tf === "H" },
       localization: {
@@ -476,9 +483,9 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
         .setData(xs.flatMap((v, i) => (v == null ? [] : [{ time: t(i), value: v }])));
       line(ic.spanA, up + "aa", "");
       line(ic.spanB, down + "aa", "");
-      line(ic.tenkan, "#2563eb", "Tenkan 9");
-      line(ic.kijun, "#be185d", "Kijun 26");
-      line(ic.chikou, "#94a3b8", "Chikou");
+      line(ic.tenkan, css("--ma20"), "Tenkan 9");
+      line(ic.kijun, css("--ma200"), "Kijun 26");
+      line(ic.chikou, muted, "Chikou");
     }
     if (sel) {   // tô nền khoảng đang phân tích (vẽ trước để nằm dưới nến)
       const a = k(sel.from);
@@ -499,7 +506,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
     if (showMa) {   // MA giá đóng cửa theo số nến của khung đang xem
       for (const [len, color] of MAS) {
         let s = 0;
-        chart.addLineSeries({ color, lineWidth: 1, title: `MA${len}`, priceLineVisible: false, crosshairMarkerVisible: false })
+        chart.addLineSeries({ color: css(color), lineWidth: 1, title: `MA${len}`, priceLineVisible: false, crosshairMarkerVisible: false })
           .setData(rows.flatMap((r, i) => {
             s += r.c - (i >= len ? rows[i - len].c : 0);
             return i >= len - 1 ? [{ time: T(r.d), value: s / len }] : [];
@@ -524,7 +531,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
       return i >= 19 ? [{ time: T(r.d), value: sum / 20 }] : [];
     });
     chart.addLineSeries({
-      priceScaleId: "vol", color: "#f59e0b", lineWidth: 2,
+      priceScaleId: "vol", color: css("--ma50"), lineWidth: 2,
       priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
     }).setData(ma20);
     // hover vào cột KL: hiện KL phiên đó, so với TB20 và % giá
@@ -556,7 +563,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
           color: accent, title: "Creek" }).setData(days.map((time) => ({ time, value: rg.creek! })));
       const p = analysis.plan;
       if (p && unit === "k") {
-        const green = css("--green"), purple = "#8b5cf6";
+        const green = up, purple = css("--violet-fill");
         if (p.entry_lo) candles.createPriceLine({ price: p.entry_lo, color: green, lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: false, title: "Vào" });
         if (p.entry_hi) candles.createPriceLine({ price: p.entry_hi, color: green, lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: false, title: "Vào" });
         if (p.stop) candles.createPriceLine({ price: p.stop, color: down, lineStyle: LineStyle.Solid, lineWidth: 1, axisLabelVisible: true, title: "Cắt lỗ" });
@@ -611,7 +618,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
       const dash = { lineWidth: 2 as const, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
       const dot = (nodes: Node[], color: string): SeriesMarker<Time>[] => nodes.filter((x) => x.label)
         .map((x) => ({ time: dayAt(x.n) as Time, position: "inBar", color, shape: "circle", text: x.label }));
-      const green = css("--green") || up;
+      const green = up;
       const vol = volatility(rows, iA);
       const okPath = path(zigzag(sc.ok, vol.atr));
       // dải biến động ~68%: lộ trình × e^(±σ·√n), σ = độ lệch chuẩn lợi nhuận ngày 60 phiên qua
@@ -650,10 +657,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
     let sub: IChartApi | null = null;
     if (showInd && box2.current) {
       sub = createChart(box2.current, {
-        autoSize: true,
-        layout: { background: { type: ColorType.Solid, color: surface }, textColor: muted, fontFamily: css("--font") },
-        grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-        crosshair: { mode: CrosshairMode.Normal },
+        ...look(true),
         rightPriceScale: { borderColor: grid, minimumWidth: 70 },
         timeScale: { borderColor: grid, visible: false },
         handleScroll: false, handleScale: false,
@@ -661,7 +665,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
       const ind = indicators(rows.map((r) => r.c));
       const pts = (xs: (number | null)[]) => rows.map((r, i) => (xs[i] == null ? { time: T(r.d) } : { time: T(r.d), value: xs[i] as number }));
       const base = { priceLineVisible: false, crosshairMarkerVisible: false, lineWidth: 1 as const };
-      const rsi = sub.addLineSeries({ ...base, priceScaleId: "rsi", color: "#8b5cf6", lineWidth: 2, title: "RSI 14",
+      const rsi = sub.addLineSeries({ ...base, priceScaleId: "rsi", color: css("--violet-fill"), lineWidth: 2, title: "RSI 14",
         priceFormat: { type: "price", precision: 0, minMove: 1 },
         autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
       rsi.setData(pts(ind.rsi));
@@ -671,8 +675,8 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
       sub.addHistogramSeries({ ...base, priceScaleId: "macd", lastValueVisible: false, priceFormat: mfmt })
         .setData(rows.map((r, i) => (ind.hist[i] == null ? { time: T(r.d) }
           : { time: T(r.d), value: ind.hist[i] as number, color: (ind.hist[i] as number) >= 0 ? up + "88" : down + "88" })));
-      sub.addLineSeries({ ...base, priceScaleId: "macd", color: "#2563eb", title: "MACD", priceFormat: mfmt }).setData(pts(ind.macd));
-      sub.addLineSeries({ ...base, priceScaleId: "macd", color: "#f59e0b", title: "Tín hiệu", priceFormat: mfmt }).setData(pts(ind.signal));
+      sub.addLineSeries({ ...base, priceScaleId: "macd", color: css("--ma20"), title: "MACD", priceFormat: mfmt }).setData(pts(ind.macd));
+      sub.addLineSeries({ ...base, priceScaleId: "macd", color: css("--ma50"), title: "Tín hiệu", priceFormat: mfmt }).setData(pts(ind.signal));
       sub.priceScale("macd").applyOptions({ scaleMargins: { top: 0.5, bottom: 0.02 } });
       const ts = sub.timeScale(), r0 = chart.timeScale().getVisibleLogicalRange();
       if (r0) ts.setVisibleLogicalRange(r0);
@@ -682,10 +686,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
     let sub2: IChartApi | null = null;
     if (showMcdx && box3.current) {
       sub2 = createChart(box3.current, {
-        autoSize: true,
-        layout: { background: { type: ColorType.Solid, color: surface }, textColor: muted, fontFamily: css("--font") },
-        grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-        crosshair: { mode: CrosshairMode.Normal },
+        ...look(true),
         rightPriceScale: { borderColor: grid, minimumWidth: 70, scaleMargins: { top: 0.06, bottom: 0.02 } },
         timeScale: { borderColor: grid, visible: false },
         handleScroll: false, handleScale: false,
@@ -710,10 +711,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
     let sub3: IChartApi | null = null;
     if (rs && showRs && box4.current) {
       sub3 = createChart(box4.current, {
-        autoSize: true,
-        layout: { background: { type: ColorType.Solid, color: surface }, textColor: muted, fontFamily: css("--font") },
-        grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-        crosshair: { mode: CrosshairMode.Normal },
+        ...look(true),
         rightPriceScale: { borderColor: grid, minimumWidth: 70, scaleMargins: { top: 0.1, bottom: 0.08 } },
         timeScale: { borderColor: grid, visible: false },
         handleScroll: false, handleScale: false,
@@ -731,65 +729,54 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
       if (r0) ts.setVisibleLogicalRange(r0);
       chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r) ts.setVisibleLogicalRange(r); });
     }
+    // font số tải xong sau khi canvas đã vẽ: đặt lại để vẽ bằng đúng font
+    document.fonts?.load(`13px ${css("--num").split(",")[0]}`).then(() => {
+      if (chartRef.current === chart) [chart, sub, sub2, sub3].forEach((c) => c?.applyOptions({ layout: { fontFamily: css("--num") } }));
+    }).catch(() => {});
     setChartVer((v) => v + 1);
     return () => { sub?.remove(); sub2?.remove(); sub3?.remove(); chart.remove(); chartRef.current = null; candleRef.current = null; setTip(null); setVtip(null); };
-  }, [view, tf, analysis, unit, sel?.from, sel?.to, sc, showSc, showInd, showIchi, showMcdx, showAuto, showMa, rs, showRs]);
+  }, [view, tf, analysis, unit, sel?.from, sel?.to, sc, showSc, showInd, showIchi, showMcdx, showAuto, showMa, rs, showRs, theme]);
+
+  /** nút bật / tắt một lớp trên biểu đồ; c = màu của lớp đó */
+  const chip = (on: boolean, go: () => void, label: string, title: string, c?: string) => (
+    <button type="button" className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={go} title={title} style={c ? { "--c": c } as React.CSSProperties : undefined}>{label}</button>
+  );
 
   return (
     <>
-      <div className="row" style={{ marginBottom: 8 }}>
-        <div className="tabs">
+      <div className="row" style={{ marginBottom: 12, gap: 8 }}>
+        <div className="tabs" style={{ marginRight: 6 }}>
           {(Object.keys(TF_LABEL) as Tf[]).filter((t) => t !== "H" || sym).map((t) => (
             <button key={t} className={tf === t ? "on" : ""} onClick={() => setTf(t)}>{TF_LABEL[t]}</button>
           ))}
         </div>
         {tf === "H" && !hourly && <span className="muted" style={{ fontSize: 12.5 }}>
           {hErr ? `Không tải được nến 1 giờ: ${hErr}` : "Đang tải nến 1 giờ…"}</span>}
-        {analysis && <button className={`btn${showAuto ? " primary" : ""}`} onClick={toggleAuto}
-          title="Mốc Wyckoff app tự dò (SC, AR, ST, Spring, SOS…), ô vùng SC–AR và các đường Vào / Cắt lỗ / T1–T4. Tắt để vẽ kênh cho thoáng.">
-          {showAuto ? "✓ Mốc Wyckoff" : "Mốc Wyckoff"}</button>}
-        {sc && <button className={`btn${showSc ? " primary" : ""}`} onClick={toggleSc}
-          title="Đường đứt nét: xanh = kịch bản thành công tới các mục tiêu, đỏ = kịch bản hỏng về cắt lỗ">
-          {showSc ? "✓ Kịch bản" : "Kịch bản"}</button>}
-        <button className={`btn${showIchi ? " primary" : ""}`} onClick={toggleIchi}
-          title="Ichimoku 9-26-52: mây xanh/đỏ (Senkou A/B, dời trước 26 nến), Tenkan xanh dương, Kijun hồng, Chikou xám">
-          {showIchi ? "✓ Ichimoku" : "Ichimoku"}</button>
-        <button className={`btn${showMa ? " primary" : ""}`} onClick={toggleMa}
-          title="Trung bình giá đóng cửa: MA20 xanh dương, MA50 cam, MA200 hồng (theo số nến của khung đang xem)">
-          {showMa ? "✓ MA" : "MA"}</button>
-        {rs && <button className={`btn${showRs ? " primary" : ""}`} onClick={toggleRs}
-          title="Mã khỏe hay yếu hơn thị trường: giá mã chia cho VNINDEX. Khác với RSI (chỉ tính từ giá của chính mã).">
-          {showRs ? "✓ RS so VNINDEX" : "RS so VNINDEX"}</button>}
-        <button className={`btn${showInd ? " primary" : ""}`} onClick={toggleInd}
-          title="RSI 14 (tím, vạch 70/30) và MACD 12-26-9 (xanh = MACD, cam = tín hiệu, cột = chênh lệch)">
-          {showInd ? "✓ RSI/MACD" : "RSI/MACD"}</button>
-        <button className={`btn${showMcdx ? " primary" : ""}`} onClick={toggleMcdx}
-          title="MCDX Plus: đỏ = banker (RSI 50), vàng = hot money (RSI 40), xanh = nhỏ lẻ; đường = TB 10 phiên của banker">
-          {showMcdx ? "✓ MCDX" : "MCDX"}</button>
-        <button className={`btn${drawing ? " primary" : ""}`} onClick={() => { setDrawing(drawing ? null : { pts: [], m: null }); }}
+        {analysis && chip(showAuto, toggleAuto, "Mốc Wyckoff", "Mốc Wyckoff app tự dò (SC, AR, ST, Spring, SOS…), ô vùng SC–AR và các đường Vào / Cắt lỗ / T1–T4. Tắt để vẽ kênh cho thoáng.")}
+        {sc && chip(showSc, toggleSc, "Kịch bản", "Đường đứt nét: xanh = kịch bản thành công tới các mục tiêu, đỏ = kịch bản hỏng về cắt lỗ", "var(--up-fill)")}
+        {rs && chip(showRs, toggleRs, "RS so VNINDEX", "Mã khỏe hay yếu hơn thị trường: giá mã chia cho VNINDEX. Khác với RSI (chỉ tính từ giá của chính mã).", "var(--muted)")}
+        {chip(showMa, toggleMa, "MA", "Trung bình giá đóng cửa: MA20 xanh dương, MA50 cam, MA200 hồng (theo số nến của khung đang xem)", "var(--ma50)")}
+        {chip(showIchi, toggleIchi, "Ichimoku", "Ichimoku 9-26-52: mây xanh/đỏ (Senkou A/B, dời trước 26 nến), Tenkan xanh dương, Kijun hồng, Chikou xám", "var(--ma200)")}
+        {chip(showInd, toggleInd, "RSI/MACD", "RSI 14 (tím, vạch 70/30) và MACD 12-26-9 (xanh = MACD, cam = tín hiệu, cột = chênh lệch)", "var(--violet-fill)")}
+        {chip(showMcdx, toggleMcdx, "MCDX", "MCDX Plus: đỏ = banker (RSI 50), vàng = hot money (RSI 40), xanh = nhỏ lẻ; đường = TB 10 phiên của banker", "var(--down-fill)")}
+        <button type="button" className={`chip plain${drawing ? " on" : ""}`} onClick={() => { setDrawing(drawing ? null : { pts: [], m: null }); }}
           title="Bấm 2 điểm để vẽ đường chính (ví dụ 2 đáy), bấm điểm thứ 3 để đặt đường song song (ví dụ 1 đỉnh). Kênh lưu theo mã và khung thời gian, kéo dài về phía trước.">
-          {drawing ? `Bấm điểm ${drawing.pts.length + 1}/3… (Esc để hủy)` : "⫽ Kênh song song"}</button>
-        {tf !== "D" && <span className="muted" style={{ fontSize: 12.5 }}>
+          <Icon name="parallel" size={14} />{drawing ? `Bấm điểm ${drawing.pts.length + 1}/3… (Esc để hủy)` : "Kênh song song"}</button>
+        {tf !== "D" && <span className="muted small">
           Mốc Wyckoff tính theo ngày, gắn vào {tf === "H" ? "nến 9h của ngày đó (nến 1 giờ chỉ có ~1 năm gần nhất)"
             : `nến ${TF_LABEL[tf].toLowerCase()} chứa ngày đó`} · kéo/cuộn để xem thêm</span>}
       </div>
       <div style={{ position: "relative" }}>
-        <div ref={box} style={{ width: "100%", height: 460 }} />
+        <div ref={box} style={{ width: "100%", height: 480 }} />
         {tip && analysis && (
-          <div className="card" style={{
-            position: "absolute", left: tip.x + 12, top: Math.max(0, tip.y - 52), zIndex: 5, pointerEvents: "none",
-            padding: "6px 10px", margin: 0, fontSize: 12.5, whiteSpace: "nowrap", boxShadow: "0 2px 8px #0002",
-          }}>
+          <div className="tipbox" style={{ left: tip.x + 12, top: Math.max(0, tip.y - 52) }}>
             <b>{tip.label}</b> {fmtPrice(tip.price, unit)}{" "}
             <b className={tip.price >= analysis.c ? "up" : "down"}>{pct((tip.price / analysis.c - 1) * 100, 1)}</b>
             <div className="muted">nếu mua ở {fmtPrice(analysis.c, unit)} (đóng cửa {fullDate(analysis.d)})</div>
           </div>
         )}
         {vtip && (
-          <div className="card" style={{
-            position: "absolute", left: vtip.x + 12, top: Math.max(0, vtip.y - 60), zIndex: 5, pointerEvents: "none",
-            padding: "6px 10px", margin: 0, fontSize: 12.5, whiteSpace: "nowrap", boxShadow: "0 2px 8px #0002",
-          }}>
+          <div className="tipbox" style={{ left: vtip.x + 12, top: Math.max(0, vtip.y - 60) }}>
             <b>{vtip.d.length > 10 ? `${vtip.d.slice(11)} ${fullDate(vtip.d.slice(0, 10))}` : fullDate(vtip.d)}</b>
             {vtip.chg != null && <> · <b className={vtip.chg >= 0 ? "up" : "down"}>{pct(vtip.chg, 2)}</b></>}
             <div>KL <b>{num(vtip.v, 2)}</b>{unit === "pt" ? "" : " triệu cp"}
@@ -827,17 +814,16 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
               : pos >= 75
               ? ["var(--warn)", `Giá sát cạnh trên: lời/lỗ kém nếu mua lúc này. Chờ bứt cạnh trên có KL (SOS) rồi mua nhịp lùi, hoặc chờ về lại gần cạnh dưới.`]
               : ["var(--muted)", `Giá ở giữa kênh: chưa phải điểm mua đẹp, chờ về gần cạnh dưới hoặc bứt cạnh trên.`];
-            return <div key={j} style={{ border: `1px solid ${CH_COLOR}`, borderRadius: 8, padding: "6px 10px" }}>
+            return <div key={j} className="panel">
               <div className="row" style={{ gap: 6, justifyContent: "space-between" }}>
-                <span><b style={{ color: CH_COLOR }}>Kênh {j + 1}</b> · {span} nến · dưới {P(lo)} · trên {P(hi)} ·{" "}
+                <span><span className="sq" style={{ background: CH_COLOR, marginRight: 7 }} /><b>Kênh {j + 1}</b> · {span} nến · dưới {P(lo)} · trên {P(hi)} ·{" "}
                   {pos > 100 ? <b className="up">giá đã vượt cạnh trên</b> : pos < 0 ? <b className="down">giá đã thủng cạnh dưới</b>
                     : <>giá ở <b>{num(pos, 0)}%</b> kênh</>}
                   {" "}· dốc {pct(slope, 1)}/20 nến</span>
                 <span className="row" style={{ gap: 4 }}>
-                  {onRange && <button className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => analyseCh(c)}
+                  {onRange && <button className="btn sm" onClick={() => analyseCh(c)}
                     title="Phân tích Wyckoff chỉ trong khoảng từ điểm đầu của kênh tới phiên mới nhất">Phân tích Wyckoff khoảng này</button>}
-                  <button onClick={() => saveCh(channels.filter((_, x) => x !== j))} aria-label={`Xóa kênh ${j + 1}`} title="Xóa kênh"
-                    style={{ border: 0, background: "none", cursor: "pointer", color: "var(--muted)", padding: "0 4px" }}>✕</button>
+                  <button className="btn sm icon" onClick={() => saveCh(channels.filter((_, x) => x !== j))} aria-label={`Xóa kênh ${j + 1}`} title="Xóa kênh"><Icon name="x" size={14} /></button>
                 </span>
               </div>
               <div>
@@ -850,7 +836,7 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
                 const w = channelWyckoff(rows, g.i0, g.lo, g.hi);
                 if (!w) return null;
                 const col = { good: "var(--up)", warn: "var(--warn)", bad: "var(--down)", info: "var(--fg)" }[w.tone];
-                return <div style={{ marginTop: 4, paddingTop: 4, borderTop: "1px dashed var(--border, #ddd)" }}>
+                return <div style={{ paddingTop: 8, borderTop: "1px solid var(--border)" }}>
                   <b>Wyckoff theo kênh:</b> {w.title} · đang ở <b style={{ color: col }}>{w.now.length === 1 ? "Pha " + w.now : w.now}</b>
                   {" "}<span className="muted">({w.phases.map((p) => `${p.ph.length === 1 ? "Pha " + p.ph : p.ph} từ ${fullDate(rows[p.i0].d.slice(0, 10))}`).join(" · ")})</span>
                   <div style={{ color: col }}>{w.advice}</div>
@@ -861,31 +847,37 @@ export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel
               })()}
             </div>;
           })}
-          {channels.length > 1 && <div><button className="btn" style={{ fontSize: 12 }} onClick={() => saveCh([])}>Xóa hết kênh</button></div>}
-          <div className="muted" style={{ fontSize: 12 }}>Nhãn Wyckoff theo kênh: mỗi lần giá chạm / xuyên cạnh kênh được gắn nhãn
-            (mở đầu ở cạnh dưới = tích lũy: SC, AR, ST, Spring, Test, UT, SOS, LPS; ở cạnh trên = phân phối: BC, AR, ST, UTAD, SOW, LPSY),
-            xNN = KL so với TB 20 phiên. Luật đơn giản hóa, chưa backtest: dùng để đọc nhanh, không phải tín hiệu mua.
-            Mục tiêu bứt = cạnh trên + độ cao kênh. Kế hoạch giao dịch: bấm &quot;Phân tích Wyckoff khoảng này&quot;.</div>
+          {channels.length > 1 && <div><button className="btn sm" onClick={() => saveCh([])}>Xóa hết kênh</button></div>}
+          <Note title="Cách đọc kênh" lead="Luật đơn giản hóa, chưa backtest: dùng để đọc nhanh, không phải tín hiệu mua.">
+            <p>Mỗi lần giá chạm / xuyên cạnh kênh được gắn nhãn Wyckoff (mở đầu ở cạnh dưới = tích lũy: SC, AR, ST, Spring, Test, UT, SOS, LPS; ở cạnh
+              trên = phân phối: BC, AR, ST, UTAD, SOW, LPSY), xNN = KL so với TB 20 phiên. Mục tiêu bứt = cạnh trên + độ cao kênh.
+              Kế hoạch giao dịch: bấm &quot;Phân tích Wyckoff khoảng này&quot;.</p>
+          </Note>
         </div>;
       })()}
       {rs && showRs && <RsPanel box={box4} rs={rs} light={light} />}
-      {showInd && <div ref={box2} style={{ width: "100%", height: 220, marginTop: 4 }} />}
+      {showInd && <><PaneTitle>RSI 14 và MACD 12-26-9</PaneTitle><div ref={box2} style={{ width: "100%", height: 220 }} /></>}
       {showMcdx && <McdxPanel box={box3} closes={view[tf].rows.map((r) => r.c)} />}
-      {sc && showSc && <p className="muted" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
-        Đường đứt nét: <span className="up">xanh</span> = kịch bản thành công (vào → các mục tiêu Nhân–Quả, đi theo nhịp lên –
-        điều chỉnh ~40%, độ lớn nhịp theo ATR 14 của mã), <span className="down">đỏ</span> = kịch bản hỏng (về cắt lỗ).
-        Hai đường chấm mờ = khoảng giá thường dao động (~68%) nếu mã biến động như 60 phiên qua.
-        Hình dạng và thời gian chỉ là minh họa — không phải dự báo từng nhịp.
-        <br />{stats ? <>
-          <b>Lịch sử {stats.period}</b> ({num(stats.n)} lệnh {stats.plan}, đã tính phí + trượt giá {num(stats.slip, 2)}%/chiều{stats.n < 30 ? ", ít mẫu" : ""}):{" "}
+      {sc && showSc && <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
+        {stats && <p style={{ fontSize: 14 }}>
+          <b>Lịch sử {stats.period}</b> <span className="muted">({num(stats.n)} lệnh {stats.plan}, đã tính phí + trượt giá {num(stats.slip, 2)}%/chiều{stats.n < 30 ? ", ít mẫu" : ""}):</span>{" "}
           chạm T1 <b>{num(stats.hit_t1)}%</b> · cắt lỗ <b>{num(stats.stop)}%</b> · hết thời gian {num(stats.timeout)}% ·
-          R TB <b className={stats.avg_r >= 0 ? "up" : "down"}>{num(stats.avg_r, 2)}</b> (KTC95% {num(stats.ci_lo, 2)} … {num(stats.ci_hi, 2)}
-          {stats.ci_lo <= 0 && stats.ci_hi >= 0 ? ", chưa chắc có lợi thế" : ""}) · giữ TB {num(stats.avg_days)} phiên
-        </> : <>Chưa có thống kê lịch sử cho loại kế hoạch này (chạy <code>app.backtest</code>).</>}
-      </p>}
+          R TB <b className={stats.avg_r >= 0 ? "up" : "down"}>{num(stats.avg_r, 2)}</b> <span className="muted">(KTC95% {num(stats.ci_lo, 2)} … {num(stats.ci_hi, 2)}
+          {stats.ci_lo <= 0 && stats.ci_hi >= 0 ? ", chưa chắc có lợi thế" : ""}) · giữ TB {num(stats.avg_days)} phiên</span></p>}
+        <Note title="Cách đọc kịch bản" lead={<>Đường đứt nét <span className="up">xanh</span> = kịch bản thành công, <span className="down">đỏ</span> = hỏng về cắt lỗ. Chỉ là minh họa.</>}>
+          <p>Kịch bản thành công: vào → các mục tiêu Nhân–Quả, đi theo nhịp lên – điều chỉnh ~40%, độ lớn nhịp theo ATR 14 của mã.
+            Hai đường chấm mờ = khoảng giá thường dao động (~68%) nếu mã biến động như 60 phiên qua. Hình dạng và thời gian không phải dự báo từng nhịp.</p>
+          {!stats && <p>Chưa có thống kê lịch sử cho loại kế hoạch này (chạy <code>app.backtest</code>).</p>}
+        </Note>
+      </div>}
     </>
   );
 }
+
+const TONE_PILL = { good: "good", warn: "mid", bad: "bad", info: "na" } as const;
+/** Tên khung phụ dưới biểu đồ giá */
+const PaneTitle = ({ children }: { children: React.ReactNode }) => <div className="muted small" style={{ marginTop: 10, marginBottom: 2, fontWeight: 600 }}>{children}</div>;
+const Sq = ({ c }: { c: string }) => <span className="sq" style={{ background: c, marginLeft: 6 }} />;
 
 /** Khung RS so VNINDEX + đọc nhanh tại phiên đang xem: khỏe / yếu hơn thị trường × KL 10 phiên cạn / còn lớn so với 60 phiên. */
 function RsPanel({ box, rs, light }: { box: React.RefObject<HTMLDivElement | null>; rs: Rs; light?: string | null }) {
@@ -897,18 +889,17 @@ function RsPanel({ box, rs, light }: { box: React.RefObject<HTMLDivElement | nul
     : ["bad", "Kém hơn trung bình trong lịch sử, nên tránh."];
   return (
     <>
-      <div ref={box} style={{ width: "100%", height: 150, marginTop: 4 }} />
-      <p style={{ margin: "6px 0 0" }}>
-        <span className="pill" style={{ background: "transparent", border: `1px solid ${TONE_COLOR[tone]}`, color: TONE_COLOR[tone] }}>
-          {strong ? "Khỏe" : "Yếu"} hơn thị trường, {calm ? "cung cạn" : "KL còn lớn"}</span> <span style={{ fontSize: 13.5 }}>{hint}</span></p>
-      <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
-        <b>RS so VNINDEX</b> (giá mã ÷ VNINDEX) · phiên {fullDate(rs.d)}: bằng <b>{num(rs.now, 1)}%</b> đỉnh 120 phiên
-        {rs.now < 100 && <> (đỉnh {fullDate(rs.peak)}, từ đó mã kém VNINDEX {num(100 - rs.now, 1)}%)</>}
-        {rs.dry != null && <> · KL 10 phiên = <b>{num(rs.dry, 2)}</b> lần KL 60 phiên (dưới 1 = cung cạn)</>}.
-        {" "}Đường đi lên = tăng mạnh hơn hoặc giảm ít hơn VNINDEX; xanh = trên nét đứt (90% đỉnh 120 phiên), đỏ = dưới.
-        Đo 2019–2026 lúc đèn vàng hoặc xanh: sau 60 phiên, mã khỏe + cung cạn hơn trung bình các mã khoảng 3–4 điểm %, mã yếu
-        thì kém hơn; lúc đèn đỏ mã khỏe không hơn. Để chọn mã, không phải tín hiệu mua.
-      </p>
+      <PaneTitle>RS so VNINDEX</PaneTitle>
+      <div ref={box} style={{ width: "100%", height: 150 }} />
+      <p style={{ marginTop: 8 }}>
+        <span className={`pill ${TONE_PILL[tone]}`}>
+          {strong ? "Khỏe" : "Yếu"} hơn thị trường, {calm ? "cung cạn" : "KL còn lớn"}</span> <span style={{ fontSize: 14.5 }}>{hint}</span></p>
+      <div style={{ marginTop: 6 }}><Note title="Cách đọc RS" lead={<>Bằng <b>{num(rs.now, 1)}%</b> đỉnh 120 phiên{rs.dry != null && <> · KL 10 phiên = <b>{num(rs.dry, 2)}</b> lần KL 60 phiên</>}.</>}>
+        <p>RS = giá mã ÷ VNINDEX, phiên {fullDate(rs.d)}.{rs.now < 100 && <> Đỉnh {fullDate(rs.peak)}, từ đó mã kém VNINDEX {num(100 - rs.now, 1)}%.</>}
+          {" "}Đường đi lên = tăng mạnh hơn hoặc giảm ít hơn VNINDEX; xanh = trên nét đứt (90% đỉnh 120 phiên), đỏ = dưới. KL 10 / 60 phiên dưới 1 = cung cạn.</p>
+        <p>Đo 2019–2026 lúc đèn vàng hoặc xanh: sau 60 phiên, mã khỏe + cung cạn hơn trung bình các mã khoảng 3–4 điểm %, mã yếu
+          thì kém hơn; lúc đèn đỏ mã khỏe không hơn. Để chọn mã, không phải tín hiệu mua.</p>
+      </Note></div>
     </>
   );
 }
@@ -921,19 +912,14 @@ function McdxPanel({ box, closes }: { box: React.RefObject<HTMLDivElement | null
   const st = b != null && h != null ? MCDX_STATES[mcdxState(b, i >= 5 ? m.banker[i - 5] : null, ma, h, closes)] : null;
   return (
     <>
-      <div ref={box} style={{ width: "100%", height: 150, marginTop: 4 }} />
-      {st && <p style={{ margin: "6px 0 0" }}>
-        <span className="pill" style={{ background: "transparent", border: `1px solid ${TONE_COLOR[st[1]]}`, color: TONE_COLOR[st[1]] }}>
-          {st[0]}</span> <span style={{ fontSize: 13.5 }}>{st[2]}</span></p>}
-      <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
-        <b>MCDX Plus</b>{b != null && h != null && <> · phiên cuối:{" "}
-          <span style={{ color: "#ef4444", fontWeight: 600 }}>banker {pctOf(b)}</span> ·{" "}
-          <span style={{ color: "#ca8a04", fontWeight: 600 }}>hot money {pctOf(Math.max(h - b, 0))}</span> ·{" "}
-          <span style={{ color: "#16a34a", fontWeight: 600 }}>nhỏ lẻ {pctOf(20 - Math.max(b, h))}</span>
-          {ma != null && <> · banker {b >= ma ? "trên" : "dưới"} đường TB 10 phiên ({b >= ma ? "đang tăng" : "đang giảm"})</>}</>}.
-        {" "}Đỏ dâng dần ở vùng đáy = tay to gom; đỏ chiếm trên nửa cột = xu hướng do tay to dẫn; đỏ co lại khi giá ở đỉnh = đang xả.
-        Thực chất là RSI 50/40 phiên tách tầng, không phải dữ liệu lệnh thật.
-      </p>
+      <PaneTitle>MCDX Plus{b != null && h != null && <> · phiên cuối: <Sq c="#ef4444" /> banker {pctOf(b)} <Sq c="#facc15" /> hot money {pctOf(Math.max(h - b, 0))} <Sq c="#22c55e" /> nhỏ lẻ {pctOf(20 - Math.max(b, h))}</>}</PaneTitle>
+      <div ref={box} style={{ width: "100%", height: 150 }} />
+      {st && <p style={{ marginTop: 8 }}>
+        <span className={`pill ${TONE_PILL[st[1]]}`}>{st[0]}</span> <span style={{ fontSize: 14.5 }}>{st[2]}</span></p>}
+      <div style={{ marginTop: 6 }}><Note title="Cách đọc MCDX" lead={b != null && ma != null ? `Banker ${b >= ma ? "trên" : "dưới"} đường TB 10 phiên (${b >= ma ? "đang tăng" : "đang giảm"}).` : undefined}>
+        <p>Đỏ dâng dần ở vùng đáy = tay to gom; đỏ chiếm trên nửa cột = xu hướng do tay to dẫn; đỏ co lại khi giá ở đỉnh = đang xả.
+          Thực chất là RSI 50/40 phiên tách tầng, không phải dữ liệu lệnh thật.</p>
+      </Note></div>
     </>
   );
 }

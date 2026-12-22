@@ -1,16 +1,12 @@
 "use client";
 import { fullDate, num, pct, type Fundamentals } from "@/lib/api";
+import { Empty, Note } from "./ui";
 
 const ty = (x: number | null | undefined) => (x == null ? "–" : num(x, Math.abs(x) >= 100 ? 0 : 1) + " tỷ");
 const quarter = (f: string) => `Q${Math.floor((+f.slice(5, 7) - 1) / 3) + 1}/${f.slice(0, 4)}`;
 
 type Level = "good" | "mid" | "bad" | "na";
-const TONE: Record<Level, { bg: string; fg: string }> = {
-  good: { bg: "rgba(20, 150, 106, .12)", fg: "var(--up)" },
-  mid: { bg: "rgba(214, 158, 46, .15)", fg: "var(--warn)" },
-  bad: { bg: "rgba(210, 69, 59, .12)", fg: "var(--down)" },
-  na: { bg: "var(--grid)", fg: "var(--muted)" },
-};
+
 type Row = { key: string; label: string; meaning: string; value: string; level: Level; verdict: string;
   sector?: number | null; sectorText?: string; better?: "high" | "low" };
 
@@ -18,8 +14,8 @@ type Row = { key: string; label: string; meaning: string; value: string; level: 
  *  nhãn Tốt / Trung bình / Yếu theo ngưỡng thông dụng và trung vị ngành để so sánh. Thông tin bối cảnh, không phải điều kiện mua. */
 export default function FundamentalsCard({ f, at }: { f: Fundamentals | null; at: string | null }) {
   if (!f) return null;
-  if (!f.fiscal && !f.pe) return <section className="card"><h2>Cơ bản</h2>
-    <p className="muted" style={{ margin: 0 }}>Chưa có số liệu BCTC{f.error ? ` (${f.error})` : ""}.</p></section>;
+  if (!f.fiscal && !f.pe) return <section className="card stackv"><h2>Cơ bản</h2>
+    <Empty>Chưa có số liệu BCTC{f.error ? ` (${f.error})` : ""}.</Empty></section>;
 
   const sec = f.sector ?? null;
   const loss = f.np_ttm != null && f.np_ttm < 0;
@@ -74,50 +70,42 @@ export default function FundamentalsCard({ f, at }: { f: Fundamentals | null; at
   if (f.debt_equity != null && f.debt_equity > 0) parts.push(lv("debt") === "good" ? "ít nợ vay" : lv("debt") === "bad" ? "nợ vay cao" : "nợ vay vừa phải");
   if (f.pe != null && !loss) parts.push(lv("pe") === "good" ? (peg != null ? "giá rẻ so với tốc độ tăng lãi" : "giá thấp")
     : lv("pe") === "mid" ? "giá hợp lý" : (peg != null ? "giá đắt so với tốc độ tăng lãi" : "giá cao"));
-  const summary = parts.length ? parts[0] + (parts.length > 1 ? ", " + parts.slice(1).join(", ") : "") + "." : "";
+  const summary = parts.length ? parts[0][0].toUpperCase() + parts.join(", ").slice(1) + "." : "";
   const count = (l: Level) => rows.filter((r) => r.level === l).length;
 
   const cmp = (r: Row) => {
-    if (r.sector == null || r.sectorText == null) return <span className="muted">–</span>;
+    if (r.sector == null || r.sectorText == null) return null;
     const v = r.key === "growth" ? g : r.key === "roe" ? f.roe : r.key === "margin" ? margin : r.key === "debt" ? f.debt_equity : f.pe;
     if (v == null || (r.key === "pe" && loss) || (r.key === "debt" && v === 0) || (r.key === "growth" && (v ?? 0) >= 999)) return <span>{r.sectorText}</span>;
     const better = r.better === "high" ? v > r.sector : v < r.sector;
-    return <span>{r.sectorText} <span className={better ? "up" : "down"} style={{ fontSize: 12.5 }}>{better ? "· tốt hơn ngành" : "· kém hơn ngành"}</span></span>;
+    return <>{r.sectorText} <span className={better ? "up" : "down"}>({better ? "tốt hơn ngành" : "kém hơn ngành"})</span></>;
   };
 
   return (
-    <section className="card" style={{ display: "grid", gap: 10 }}>
-      <h2 style={{ margin: 0 }}>Cơ bản {f.fiscal && <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>· 4 quý tới {quarter(f.fiscal)}
-        {at ? `, đã công bố trước ${fullDate(at)}` : ""}</span>}</h2>
-      {summary && <p style={{ margin: 0 }}><b>Tóm lại:</b> {summary}{" "}
-        <span className="muted">({count("good")} tốt · {count("mid")} trung bình · {count("bad")} yếu)</span></p>}
-      <div className="tbl stack">
-        <table style={{ minWidth: 640 }}>
-          <thead><tr><th>Chỉ số</th><th>Giá trị</th><th>Đánh giá</th>
-            <th title="Trung vị các mã cùng ngành có BCTC: một nửa số công ty cao hơn, một nửa thấp hơn">
-              Trung vị ngành{sec ? ` (${sec.n} mã)` : ""}</th></tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td style={{ whiteSpace: "normal", minWidth: 260 }}>
-                  <div style={{ fontWeight: 600 }}>{r.label}</div>
-                  <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.45 }}>{r.meaning}</div>
-                </td>
-                <td className="n">{r.value}</td>
-                <td><span className="pill" style={{ background: TONE[r.level].bg, color: TONE[r.level].fg }}>{r.verdict}</span></td>
-                <td className="n" data-label={`Trung vị ngành${sec ? ` (${sec.n} mã)` : ""}`}>{cmp(r)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <section className="card stackv">
+      <div className="head"><h2>Cơ bản doanh nghiệp</h2>{f.fiscal && <span className="sub">4 quý tới {quarter(f.fiscal)}{at ? `, đã công bố trước ${fullDate(at)}` : ""}</span>}</div>
+      {summary && <p className="lead"><b>{summary}</b>{" "}
+        <span className="muted">{count("good")} tốt · {count("mid")} trung bình · {count("bad")} yếu.</span></p>}
+      <div className="tiles">
+        {rows.map((r) => {
+          const c = cmp(r);
+          return (
+            <div key={r.key} className="tile">
+              <div className="row between" style={{ gap: 8 }}><span style={{ fontWeight: 600, fontSize: 14 }}>{r.label}</span><span className={`pill ${r.level}`}>{r.verdict}</span></div>
+              <div className="v">{r.value}</div>
+              {c && <div className="small" title="Trung vị các mã cùng ngành có BCTC: một nửa số công ty cao hơn, một nửa thấp hơn"><span className="muted">Trung vị ngành</span> <span className="num">{c}</span></div>}
+              <div className="muted small">{r.meaning}</div>
+            </div>
+          );
+        })}
       </div>
-      <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-        Ngưỡng Tốt / Trung bình / Yếu là mức thông dụng để tham khảo nhanh; ngành khác nhau thì mức “bình thường” khác nhau, nên xem
-        thêm cột ngành{sec?.name ? ` (${sec.name})` : ""}. Chỉ để hiểu doanh nghiệp: backtest 2019–2026 cho thấy lọc tín hiệu Wyckoff theo
-        tăng trưởng LNST hoặc ROE không cải thiện kết quả, nên app không dùng các chỉ số này để báo mua. Nguồn BCTC quý VNDirect, tải lại
-        mỗi tuần; ROE trên vốn chủ bình quân. Ngân hàng/chứng khoán/bảo hiểm không tính biên lợi nhuận và nợ vay theo mẫu doanh nghiệp
-        thường.{f.error ? ` Lỗi tải: ${f.error}.` : ""}
-      </p>
+      <Note title="Cách đọc cơ bản" lead="Chỉ để hiểu doanh nghiệp, app không dùng các chỉ số này để báo mua.">
+        <p>Ngưỡng Tốt / Trung bình / Yếu là mức thông dụng để tham khảo nhanh; ngành khác nhau thì mức “bình thường” khác nhau, nên xem
+          thêm dòng trung vị ngành{sec?.name ? ` (${sec.name}${sec ? `, ${sec.n} mã` : ""})` : ""}. Backtest 2019–2026 cho thấy lọc tín hiệu Wyckoff theo
+          tăng trưởng LNST hoặc ROE không cải thiện kết quả.</p>
+        <p>Nguồn BCTC quý VNDirect, tải lại mỗi tuần; ROE trên vốn chủ bình quân. Ngân hàng/chứng khoán/bảo hiểm không tính biên lợi nhuận
+          và nợ vay theo mẫu doanh nghiệp thường.{f.error ? ` Lỗi tải: ${f.error}.` : ""}</p>
+      </Note>
     </section>
   );
 }

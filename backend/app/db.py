@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS paper_trades (         -- sổ lệnh thử nghiệm:
   tape TEXT,                                       -- JSON khớp lệnh lúc mua (mua chủ động %, lệnh lớn) để kiểm chứng sau; NULL = chưa có
   UNIQUE (d, sym)
 );
+CREATE TABLE IF NOT EXISTS tape_daily (           -- khớp lệnh mỗi phiên đã đóng cửa (core/tape.py): KL chủ động, KL lệnh lớn; nguồn chỉ giữ phiên gần nhất
+  sym TEXT NOT NULL, d TEXT NOT NULL, total INTEGER, buy INTEGER, sell INTEGER, big_buy INTEGER, big_sell INTEGER,
+  PRIMARY KEY (sym, d)
+);
 CREATE TABLE IF NOT EXISTS job_runs (             -- mỗi lần chạy tác vụ tự động (scan / auto_buy / backup) cho trang Hệ thống
   id INTEGER PRIMARY KEY, job TEXT NOT NULL, started TEXT, finished TEXT,
   status TEXT,                                     -- ok / skipped (nghỉ lễ) / error

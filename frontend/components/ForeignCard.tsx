@@ -2,6 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createChart, ColorType, IChartApi, LineStyle, Time } from "lightweight-charts";
 import { day, fullDate, num, type Foreign } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
+import { Empty, Note, signTone, Stat, Stats } from "./ui";
 
 const RANGES = [10, 30, 50, 90, 250];
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -13,6 +15,7 @@ type Flow = { d: string; buy: number; sell: number; net: number; room?: number |
  *  (trục trái) để thấy gom hay xả dần, và tổng hợp theo khoảng. "Theo vùng" = từ đáy vùng Wyckoff (SC) tới nay. */
 export default function ForeignCard({ rows: fxRows, error, prop, propError, rangeStart }: {
   rows: Foreign[]; error?: string | null; prop?: Flow[]; propError?: string | null; rangeStart?: string | null }) {
+  const theme = useTheme();
   const [src, setSrc] = useState<"fx" | "prop">("fx");
   const rows: Flow[] = useMemo(() => (src === "fx" ? fxRows : prop ?? []), [src, fxRows, prop]);
   const [n, setN] = useState<number | "range">(rangeStart ? "range" : 30);
@@ -25,24 +28,31 @@ export default function ForeignCard({ rows: fxRows, error, prop, propError, rang
 
   useEffect(() => {
     if (!box.current || !view.length) return;
-    const muted = css("--muted"), grid = css("--grid"), up = css("--up"), down = css("--down"), accent = css("--accent");
+    const muted = css("--muted"), grid = css("--grid"), up = css("--up-fill"), down = css("--down-fill"), accent = css("--accent");
     const chart: IChartApi = createChart(box.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: css("--surface") }, textColor: muted, fontFamily: css("--font") },
+      layout: { background: { type: ColorType.Solid, color: css("--surface") }, textColor: muted, fontFamily: css("--num"), fontSize: 13, attributionLogo: false },
       grid: { vertLines: { visible: false }, horzLines: { color: grid } },
-      rightPriceScale: { borderVisible: false },
-      leftPriceScale: { visible: true, borderVisible: false },
+      // hai tầng: đường lũy kế ở nửa trên (trục trái), cột từng phiên ở nửa dưới (trục phải) để không đè lên nhau
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.56, bottom: 0.03 } },
+      leftPriceScale: { visible: true, borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.53 } },
       timeScale: { borderColor: grid, fixLeftEdge: true, fixRightEdge: true },
       // tắt đường dóng mặc định: dùng dải nền + tooltip riêng
       crosshair: { vertLine: { visible: false, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
       handleScroll: false, handleScale: false,
-      localization: { locale: "vi-VN", priceFormatter: (p: number) => num(p, Math.abs(p) < 10 ? 1 : 0) },
+      localization: { locale: "vi-VN" },
     });
-    const bars = chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+    // mỗi trục chỉ ghi số trong khoảng của tầng mình, tầng kia để trống
+    const fmt = (xs: number[]) => {
+      const lo = Math.min(0, ...xs), hi = Math.max(0, ...xs), pad = (hi - lo) * 0.12;
+      return { type: "custom" as const, minMove: 0.01, formatter: (p: number) => (p < lo - pad || p > hi + pad ? "" : num(p, Math.abs(p) < 10 && p !== 0 ? 1 : 0)) };
+    };
+    const bars = chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false, priceFormat: fmt(view.map((r) => r.net)) });
     bars.setData(view.map((r) => ({ time: r.d as Time, value: r.net, color: r.net >= 0 ? up : down })));
-    chart.addLineSeries({ priceScaleId: "left", color: accent, lineWidth: 2, lineStyle: LineStyle.Solid,
-      priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false })
-      .setData(view.map((r, i) => ({ time: r.d as Time, value: cum[i] })));
+    const acc = chart.addLineSeries({ priceScaleId: "left", color: accent, lineWidth: 2, lineStyle: LineStyle.Solid,
+      priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, priceFormat: fmt(cum) });
+    acc.setData(view.map((r, i) => ({ time: r.d as Time, value: cum[i] })));
+    acc.createPriceLine({ price: 0, color: muted, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "" });
     chart.timeScale().fitContent();
     const byDay = new Map(view.map((r, i) => [r.d, i]));
     // thời gian dạng "YYYY-MM-DD" được thư viện trả lại thành {year, month, day}
@@ -56,7 +66,7 @@ export default function ForeignCard({ rows: fxRows, error, prop, propError, rang
       setHover(i != null && x != null ? { r: view[i], cum: cum[i], x, w: chart.timeScale().options().barSpacing } : null);
     });
     return () => chart.remove();
-  }, [view, cum]);
+  }, [view, cum, theme]);
 
   const name = src === "fx" ? "Khối ngoại" : "Tự doanh CTCK";
   const srcTabs = (
@@ -68,8 +78,8 @@ export default function ForeignCard({ rows: fxRows, error, prop, propError, rang
   if (!fxRows.length && !(prop ?? []).length && !error) return null;
   if (!rows.length) {
     const err = src === "fx" ? error : propError;
-    return <section className="card"><div className="row" style={{ justifyContent: "space-between" }}><h2 style={{ margin: 0 }}>{name}</h2>{srcTabs}</div>
-      <p className="muted">{err ? `Không tải được dữ liệu ${name.toLowerCase()} (${err}).` : `Chưa có dữ liệu ${name.toLowerCase()} cho mã này.`}</p></section>;
+    return <section className="card stackv"><div className="head"><h2>{name}</h2>{srcTabs}</div>
+      <Empty>{err ? `Không tải được dữ liệu ${name.toLowerCase()} (${err}).` : `Chưa có dữ liệu ${name.toLowerCase()} cho mã này.`}</Empty></section>;
   }
 
   const buy = view.reduce((s, r) => s + r.buy, 0), sell = view.reduce((s, r) => s + r.sell, 0), net = buy - sell;
@@ -80,20 +90,27 @@ export default function ForeignCard({ rows: fxRows, error, prop, propError, rang
   const tipW = 220;                                     // bề rộng tooltip; lật sang trái khi sát mép phải
 
   return (
-    <section className="card">
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-        <div className="row"><h2 style={{ margin: 0 }}>{name} · mua ròng (tỷ đồng)</h2>{srcTabs}</div>
-        <div className="tabs">
+    <section className="card stackv">
+      <div className="head">
+        <h2>{name} mua ròng</h2>{srcTabs}
+        <div className="tools"><div className="tabs scroll-x">
           {rangeStart && <button className={n === "range" ? "on" : ""} onClick={() => setN("range")}
             title={`Từ đáy vùng Wyckoff (SC ${fullDate(rangeStart)}) tới nay`}>Theo vùng</button>}
           {RANGES.map((x) => (
             <button key={x} className={n === x ? "on" : ""} onClick={() => setN(x)} disabled={rows.length < Math.min(x, 10)}>
               {x} phiên</button>
           ))}
-        </div>
+        </div></div>
       </div>
+      <Stats>
+        <Stat label={`Ròng ${view.length} phiên`} tone={signTone(net)} sub={`mua ${num(buy, 1)} · bán ${num(sell, 1)} tỷ`}>{ty(net)} tỷ</Stat>
+        <Stat label="Phiên mua ròng" sub={`bán ròng ${nDown} phiên`}>{nUp}</Stat>
+        {src === "fx" ? <Stat label="Room còn lại" sub="tỷ lệ nước ngoài còn được mua">{room == null ? "–" : num(room, 1) + "%"}</Stat>
+          : <Stat label="Phiên không giao dịch">{view.length - nUp - nDown}</Stat>}
+        <Stat label={`Phiên ${day(last.d)}`} tone={signTone(last.net)} sub={`mua ${num(last.buy, 1)} · bán ${num(last.sell, 1)} tỷ`}>{ty(last.net)} tỷ</Stat>
+      </Stats>
       <div style={{ position: "relative" }} onMouseLeave={() => setHover(null)}>
-        <div ref={box} style={{ width: "100%", height: 240 }} />
+        <div ref={box} style={{ width: "100%", height: 300 }} />
         {hover && <>
           <div style={{   // dải nền làm nổi cột đang rê chuột
             position: "absolute", top: 0, bottom: 28, left: hover.x - hover.w / 2, width: Math.max(hover.w, 2),
@@ -111,19 +128,11 @@ export default function ForeignCard({ rows: fxRows, error, prop, propError, rang
           </div>
         </>}
       </div>
-      <dl className="kv" style={{ marginTop: 10, gridTemplateColumns: "auto 1fr auto 1fr" }}>
-        <dt>Ròng {view.length} phiên</dt><dd className={net >= 0 ? "up" : "down"}>{ty(net)} tỷ</dd>
-        <dt>Mua / bán</dt><dd>{num(buy, 1)} / {num(sell, 1)} tỷ</dd>
-        <dt>Phiên mua ròng</dt><dd>{nUp} <span className="muted">· bán ròng {nDown}</span></dd>
-        {src === "fx" ? <><dt>Room còn lại</dt><dd>{room == null ? "–" : num(room, 1) + "%"}</dd></>
-          : <><dt>Phiên không giao dịch</dt><dd>{view.length - nUp - nDown}</dd></>}
-      </dl>
-      <p className="muted" style={{ margin: "8px 0 0", fontSize: 12.5 }}>
-        Từ {day(view[0].d)}/{view[0].d.slice(0, 4)} tới {day(last.d)} · cột = mua ròng từng phiên (trục phải), đường xanh = lũy kế
-        (trục trái): đi lên đều khi giá ở đáy vùng là dấu hiệu gom, đi xuống khi giá lên gần trần là xả
-        · nguồn {src === "fx" ? "VNDirect" : "CafeF (chỉ ~1 năm gần nhất; phiên không giao dịch tính 0)"}
-        {short ? ` · dữ liệu ${name.toLowerCase()} chỉ có từ ${fullDate(rows[0].d)}, chưa phủ hết vùng (SC ${fullDate(rangeStart!)})` : ""}
-      </p>
+      <Note title="Cách đọc" lead={<>Đường ở trên = mua ròng cộng dồn từ {fullDate(view[0].d)} (trục trái), cột ở dưới = từng phiên (trục phải), tỷ đồng.
+        {short && <span className="warn"> Dữ liệu {name.toLowerCase()} chỉ có từ {fullDate(rows[0].d)}, chưa phủ hết vùng (SC {fullDate(rangeStart!)}).</span>}</>}>
+        <p>Đường lũy kế đi lên đều khi giá ở đáy vùng là dấu hiệu gom, đi xuống khi giá lên gần trần là xả.
+          {" "}Nguồn {src === "fx" ? "VNDirect" : "CafeF (chỉ ~1 năm gần nhất; phiên không giao dịch tính 0)"}.</p>
+      </Note>
     </section>
   );
 }
