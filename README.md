@@ -142,6 +142,7 @@ Nút 🔔 ở góc phải thanh trên cùng: các mã đạt **kịch bản mua 
 ### Khớp lệnh hôm nay (thẻ trên trang mã, `GET /api/symbols/{mã}/trades`)
 Từng lệnh khớp trong ngày (mới nhất trước), **mua / bán chủ động** (% và KL), **delta**, nút lọc **lệnh lớn** (giá trị ≥ 500 triệu đồng) và tổng mua/bán của lệnh lớn. Tự tải lại mỗi phút trong giờ giao dịch khi tab đang mở. Dùng để đọc lực cung cầu theo Wyckoff: giá giảm mà toàn lệnh nhỏ là cung yếu, lệnh bán lớn dồn dập là đang xả.
 Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo 10 cp nên app nhân 10); chỉ có dữ liệu hôm nay nên **chỉ để xem**, không dùng cho luật mua hay backtest. Lệnh ATO/ATC không có chiều mua/bán nên không tính vào chủ động. Nguồn lỗi thì thẻ báo lỗi, phần khác của trang không ảnh hưởng.
+**Đánh giá cuối phiên** (`core/tape.py`, hiện sau 15h): so bên chủ động (mua chủ động ≥ 60% / ≤ 40%) với kết quả giá (±0,5%) và KL so với TB 20 phiên (lớn ≥ 1,2 / nhỏ ≤ 0,8). Ví dụ: bán nhiều mà giá không giảm = *có lực đỡ*; mua nhiều mà giá không lên = *có lực chặn*; giảm với KL lớn = *cung áp đảo*; đóng cửa giá sàn thì KL thấp không đọc là cung cạn. Kèm biên độ ngày, sáng so với chiều, lệnh lớn. Chưa kiểm chứng (nguồn không có lịch sử), không vào luật mua, không lưu lại: phiên sau có dữ liệu mới thì đánh giá cũ mất.
 
 ### Sổ lệnh thử nghiệm: tự mua lúc 14h10–14h29 (`intraday.auto_buy`, `core/paper.py`)
 

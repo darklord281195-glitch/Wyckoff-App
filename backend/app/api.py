@@ -21,6 +21,7 @@ from .core import flow as flow_mod
 from .core import paper as paper_mod
 from .core import topbook
 from .core import mcdx as mcdx_mod
+from .core import tape
 from .universe import GROUP_NAMES, INDEX, group_of, watchlist, listing, sectors
 from . import scan as scan_mod
 from . import intraday as intraday_mod
@@ -390,11 +391,15 @@ def health_get():
 
 @app.get("/api/symbols/{code}/trades")
 def symbol_trades(code: str):
-    """Khớp lệnh hôm nay (VPS): từng lệnh mới nhất trước, mua / bán chủ động, delta, lệnh lớn."""
+    """Khớp lệnh hôm nay (VPS): từng lệnh mới nhất trước, mua / bán chủ động, delta, lệnh lớn; review = đánh giá cung cầu
+    khi phiên đã đóng cửa (None nếu chưa)."""
+    code = code.upper()
     try:
-        return fetch_trades(code)
+        s = fetch_trades(code)
     except Exception as e:                       # nguồn không chính thức lỗi: báo rõ, không làm hỏng trang mã
         raise HTTPException(502, f"Không lấy được khớp lệnh: {e}")
+    return dict(s, review=tape.review(s, get_ohlcv(conn, code, 60, refresh=False), (listing(conn).get(code) or {}).get("floor"),
+                                      dt.datetime.now(VN_TZ)))
 
 
 @app.get("/api/symbols/{code}/check")

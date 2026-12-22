@@ -218,6 +218,35 @@ def test_summarize_trades_vps():
     assert s["buy_pct"] == 97 and s["big_buy"] == 30000 and s["big_sell"] == 0
     assert s["at"] == "10:00:05" and s["items"][0]["t"] == "10:00:05" and s["items"][0]["v"] == 1000
     assert summarize_trades([])["buy_pct"] is None
+    down = summarize_trades([dict(raw[0], cl="d", sID="1797905704032")])      # change của VPS không có dấu
+    assert down["items"][0]["chg"] == -0.25 and down["date"] == "2026-12-22"
+
+
+def _tape(close, buy, sell, vol=1.0, now=(22, 15, 5), floor="HOSE", lo=9.5, hi=10.5):
+    """Phiên 22/12, tham chiếu 10, KL TB20 = 1 triệu cp; vol = tổng KL (triệu), buy/sell = tỷ trọng chủ động."""
+    import datetime as dt
+    from app.core.data import summarize_trades
+    from app.core.tape import review
+    t = lambda time, p, v, side: dict(time=time, lastPrice=p, lastVol=v * vol * 1e5, side=side, change=abs(p - 10),
+                                      cl="d" if p < 10 else "i", sID="1797925509094")
+    raw = [t("09:15:00", lo, 0, ""), t("10:00:00", hi, 0, ""), t("10:01:00", 10, buy, "B"), t("14:00:00", 10, sell, "S"), t("14:45:00", close, 0, "")]
+    bars = [dict(d=f"2026-11-{i:02d}", v=1.0) for i in range(1, 21)] + [dict(d="2026-12-22", v=99.0)]     # nến hôm nay không tính vào TB20
+    return review(summarize_trades(raw), bars, floor, dt.datetime(2026, 12, *now))
+
+
+def test_tape_review():
+    """Đánh giá cuối phiên: bên chủ động so với kết quả giá, KL lớn / nhỏ, giá sàn; chưa đóng cửa thì chưa đánh giá."""
+    title = lambda *a, **k: _tape(*a, **k)["title"]
+    assert title(10.2, .3, .7) == "Lực đỡ tốt" and title(10, .3, .7) == "Có lực đỡ" and title(9.8, .3, .7) == "Bên bán thắng"
+    assert title(9.8, .3, .7, vol=1.5) == "Cung áp đảo" and title(9.8, .3, .7, vol=.5) == "Giảm vì vắng người mua"
+    weak = _tape(10, .3, .7, vol=.5)                                             # giá giữ được dù bị bán, nhưng KL nhỏ
+    assert (weak["title"], weak["tone"]) == ("Có lực đỡ", "info") and weak["text"].endswith("còn yếu.")
+    assert title(10, .5, .5, vol=.5) == "Cả hai bên đều yếu" and title(10.2, .5, .5, vol=.5) == "Tăng nhưng thiếu KL"
+    assert title(10.2, .7, .3) == "Bên mua thắng" and title(10, .7, .3) == "Có lực chặn" and title(10, .5, .5) == "Cung cầu cân bằng"
+    assert title(9.3, .5, .5, vol=.3, lo=9.3) == "Đóng cửa giá sàn"             # KL thấp ở giá sàn không phải cung cạn
+    r = _tape(10.2, .3, .7)
+    assert "KL bằng 1,0 lần trung bình 20 phiên: bình thường." in r["points"] and "đóng cửa ở 70% biên độ" in r["points"][0]
+    assert _tape(10.2, .3, .7, now=(22, 14, 50)) is None and _tape(10.2, .3, .7, now=(23, 8, 0))["date"] == "2026-12-22"
 
 
 def test_fund_is_good():

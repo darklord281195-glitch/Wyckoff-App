@@ -252,6 +252,8 @@ export type Paper = { summary: PaperStats; groups: { name: string; rows: (PaperS
 /** Khớp lệnh hôm nay (/api/symbols/{mã}/trades, nguồn VPS): v = cp, side B/S = mua/bán chủ động, rỗng = ATO/ATC. */
 export type Trade = { t: string; p: number; chg: number; v: number; side: string };
 export type Trades = { at: string | null; n: number; total: number; buy: number; sell: number; buy_pct: number | null;
-  delta: number; big_buy: number; big_sell: number; items: Trade[] };
+  delta: number; big_buy: number; big_sell: number; items: Trade[];
+  /** đánh giá cung cầu cuối phiên (backend core/tape.py); null khi phiên chưa đóng cửa */
+  review: { date: string; tone: "good" | "warn" | "bad" | "info"; title: string; text: string; points: string[] } | null };
 /** Bản xem lại sổ thử nghiệm mới nhất (/api/paper/review): date = YYYYMMDD, summary = tóm tắt Telegram, report = markdown. */
 export type PaperReview = { date: string; summary: string | null; report: string } | null;

@@ -22,13 +22,16 @@ BIG_VALUE = 500                       # lệnh lớn: giá trị ≥ 500 triệu
 
 def summarize_trades(raw: list[dict]) -> dict:
     """Khớp lệnh hôm nay từ VPS -> mới nhất trước + mua/bán chủ động. KL của VPS tính theo 10 cp; side B/S = mua/bán
-    chủ động, rỗng = đợt ATO/ATC (không tính vào chủ động)."""
-    items = [dict(t=x["time"], p=x["lastPrice"], chg=float(x.get("change") or 0), v=x["lastVol"] * 10, side=x.get("side") or "")
+    chủ động, rỗng = đợt ATO/ATC (không tính vào chủ động). change không có dấu, chiều nằm ở cl ('d' = dưới tham chiếu).
+    date: ngày của phiên, lấy từ sID (mili giây), vì ngoài giờ nguồn có thể còn trả phiên trước."""
+    items = [dict(t=x["time"], p=x["lastPrice"], chg=float(x.get("change") or 0) * (-1 if x.get("cl") == "d" else 1), v=x["lastVol"] * 10, side=x.get("side") or "")
              for x in raw]
     buy = sum(x["v"] for x in items if x["side"] == "B")
     sell = sum(x["v"] for x in items if x["side"] == "S")
     big = [x for x in items if x["v"] * x["p"] / 1000 >= BIG_VALUE]        # p nghìn đồng -> triệu đồng
-    return dict(at=items[-1]["t"] if items else None, n=len(items), total=sum(x["v"] for x in items), buy=buy, sell=sell,
+    ms = int(raw[-1].get("sID") or 0) if raw else 0
+    day = dt.datetime.fromtimestamp(ms / 1000, dt.timezone(dt.timedelta(hours=7))).date().isoformat() if ms else None
+    return dict(date=day, at=items[-1]["t"] if items else None, n=len(items), total=sum(x["v"] for x in items), buy=buy, sell=sell,
                 buy_pct=round(100 * buy / (buy + sell)) if buy + sell else None, delta=buy - sell,
                 big_buy=sum(x["v"] for x in big if x["side"] == "B"), big_sell=sum(x["v"] for x in big if x["side"] == "S"),
                 items=items[::-1])
