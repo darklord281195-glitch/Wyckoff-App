@@ -128,3 +128,32 @@ def test_foreign_cached_and_refetched(tmp_path):
         raise OSError("mất mạng")
     rows, err = get_foreign(conn, "DPG", None, fetcher=broken)
     assert rows == [] and "mất mạng" in err
+
+
+def test_full_scan_fills_missed_sessions(tmp_path, monkeypatch):
+    """Máy tắt vài hôm: quét đầy đủ phiên mới nhất thì tự quét bù phiên sót, theo thứ tự, không gửi Telegram phiên cũ."""
+    conn = _db(tmp_path)
+    monkeypatch.setattr(scan, "connect", lambda: connect(tmp_path / "t.db"))       # mỗi lần một kết nối như chạy thật
+    monkeypatch.setattr(scan, "universe", lambda c, g=None: SYMS)
+    sent = []
+    monkeypatch.setattr(notify, "enabled", lambda: True)
+    monkeypatch.setattr(notify, "send_text", sent.append)
+    days = [r[0] for r in conn.execute("SELECT d FROM ohlcv WHERE sym='VNINDEX' ORDER BY d DESC LIMIT 5")][::-1]
+    assert scan.missing_sessions(conn, days[-1]) == []           # chưa quét lần nào: không quét ngược quá khứ
+    scan.run(at=days[0]); scan.run(at=days[2])                   # sót days[1] và days[3]
+    assert scan.missing_sessions(conn, days[-1]) == [days[1], days[3]]
+
+    scan.run(symbols=SYMS, dry_run=True, refresh=False)          # quét ít mã: không quét bù
+    assert scan.missing_sessions(conn, days[-1]) == [days[1], days[3]]
+
+    r = scan.run(refresh=False, photos=False)
+    assert r["date"] == days[-1] and len(sent) == 1
+    assert scan.missing_sessions(conn, days[-1]) == []
+    assert conn.execute("SELECT count(*) FROM scan_results WHERE date=?", (days[3],)).fetchone()[0] == len(SYMS) + 1
+
+
+def test_gap_fill_error_does_not_break_scan(tmp_path, monkeypatch):
+    conn = _db(tmp_path)
+    monkeypatch.setattr(scan, "missing_sessions", lambda c, b: ["2026-10-18"])    # chủ nhật: run(at) báo lỗi
+    monkeypatch.setattr(scan, "connect", lambda: conn)
+    assert scan.fill_gaps(conn, "2026-11-20", scan.logging.getLogger("t")) == []

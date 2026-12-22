@@ -51,6 +51,7 @@ Log mỗi lần quét: `logs\scan-YYYYMMDD.log`.
 **Xem lại phiên cũ.** Mỗi lần quét lưu kết quả theo ngày phiên (ngày của nến VNINDEX cuối, không phải ngày bấm quét).
 - Trang Tổng quan có ô **Phiên** để chọn các phiên đã quét. Khi xem phiên cũ thì nút Quét lại bị ẩn.
 - Trang mã có ô **Ngày**: chọn ngày nào cũng được, app tính lại phân tích và kế hoạch chỉ với dữ liệu tới ngày đó. Khi xem ngày cũ thì phần ghi nhận lệnh mua bị ẩn.
+- Máy tắt vài hôm: lần quét đầy đủ kế tiếp (tự động, `scan.bat` hoặc nút **Quét lại**) tự quét bù các phiên bị sót trong 60 phiên gần nhất trước khi quét phiên mới nhất, không gửi Telegram cho phiên cũ.
 - `--from/--to` tạo lại các phiên theo thứ tự tăng dần, để cờ 🆕 (tín hiệu mới so với phiên trước) đúng. Mỗi phiên mất khoảng 1,5 giây.
 - Một phiên cần ít nhất 120 nến trước đó. Với dữ liệu tải sẵn (khoảng 600 ngày) thì phiên xa nhất tạo lại được là khoảng 6 tháng sau ngày đầu có dữ liệu. Muốn xa hơn thì chạy `app.backtest --backfill` trước.
 - Watchlist và danh sách mã dùng bản hiện tại. Danh mục chỉ tính các lệnh đã mua tới phiên đó và chưa bán hết.

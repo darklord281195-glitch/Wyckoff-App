@@ -96,15 +96,10 @@ export default function Home() {
   }, []);
   const at = old ? "?at=" + sel : "";
 
-  // giống scan_allowed() ở backend: chỉ từ 15:00 thứ 2–6 giờ VN; kiểm tra lại mỗi 30 giây
-  const vnOpen = () => { const n = new Date(Date.now() + 7 * 3600e3); return n.getUTCDay() >= 1 && n.getUTCDay() <= 5 && n.getUTCHours() >= 15; };
-  const [canScan, setCanScan] = useState(vnOpen);
-  useEffect(() => { const t = setInterval(() => setCanScan(vnOpen()), 30000); return () => clearInterval(t); }, []);
-
   const rescan = async () => {
     setScanning(true);
     try { await api("/api/scan/run?dry_run=true", { method: "POST" }); }
-    catch (e) { setScanning(false); window.alert(String(e)); return; }   // vd 403 ngoài giờ cho phép
+    catch (e) { setScanning(false); window.alert(String(e)); return; }
     const t = setInterval(async () => {
       const s = await api<{ running: boolean }>("/api/scan/status");
       if (!s.running) { clearInterval(t); setScanning(false); load(""); }
@@ -165,10 +160,9 @@ export default function Home() {
               {dates.map((x, i) => <option key={x} value={x}>{fullDate(x)}{i === 0 ? " (mới nhất)" : ""}</option>)}
             </select></label>
           {!old && <>
-            <button className="btn" onClick={rescan} disabled={scanning || !canScan}
-              title={canScan ? undefined : "Chỉ quét được từ 15:00 thứ 2–6, sau khi phiên kết thúc"}>
+            <button className="btn" onClick={rescan} disabled={scanning}
+              title="Tải giá mới và quét lại (không gửi Telegram). Quét trong phiên thì nến hôm nay chưa chốt.">
               {scanning ? "Đang quét…" : "Quét lại"}</button>
-            {!canScan && <span className="muted" style={{ fontSize: 12.5 }}>Quét từ 15:00 thứ 2–6</span>}
           </>}
         </div>
       </section>

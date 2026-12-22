@@ -697,16 +697,8 @@ def _run_scan(dry_run: bool):
 VN_TZ = dt.timezone(dt.timedelta(hours=7))
 
 
-def scan_allowed(now: dt.datetime | None = None) -> bool:
-    """Chỉ quét từ 15:00 thứ 2–6 (giờ VN): trước đó nến hôm nay chưa chốt, giá đóng cửa và KL sai."""
-    now = now or dt.datetime.now(VN_TZ)
-    return now.weekday() < 5 and now.hour >= 15
-
-
 @app.post("/api/scan/run")
 def scan_run(bg: BackgroundTasks, dry_run: bool = True):
-    if not scan_allowed():
-        raise HTTPException(403, "Chỉ quét được từ 15:00 thứ 2–6 (sau khi phiên kết thúc).")
     with _lock:
         if _scan_state["running"]:
             return dict(status="running")

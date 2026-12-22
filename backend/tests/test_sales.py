@@ -32,13 +32,6 @@ def test_sell_partial_then_all(tmp_path, monkeypatch):
     assert c.delete("/api/sales/999").status_code == 404
 
 
-def test_scan_allowed_only_after_close_weekdays():
-    t = lambda s: api.dt.datetime.fromisoformat(s)
-    assert api.scan_allowed(t("2026-11-20 15:00"))          # thứ 6, 15:00
-    assert not api.scan_allowed(t("2026-11-20 12:00"))      # giữa phiên
-    assert not api.scan_allowed(t("2026-11-21 16:00"))      # thứ 7
-
-
 def test_backup_restore_roundtrip(tmp_path):
     from app import backup
     conn = connect(tmp_path / "t.db")

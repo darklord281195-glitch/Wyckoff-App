@@ -48,6 +48,38 @@ def _upto(R, at):
     return trim([r for r in R if r["d"] <= at], today=dt.date.fromisoformat(at))
 
 
+GAP_SESSIONS = 60                 # chỉ dò phiên bị sót trong chừng này phiên gần nhất
+
+
+def missing_sessions(conn, before: str) -> list[str]:
+    """Phiên giao dịch trước `before` có nến VNINDEX nhưng chưa quét (máy tắt hôm đó), từ cũ tới mới.
+    Không dò trước phiên đầu tiên từng quét."""
+    first = conn.execute("SELECT min(date) FROM scan_results WHERE sym=?", (INDEX,)).fetchone()[0]
+    if not first:
+        return []
+    days = [r[0] for r in conn.execute("SELECT d FROM ohlcv WHERE sym=? AND d<? ORDER BY d DESC LIMIT ?",
+                                       (INDEX, before, GAP_SESSIONS))]
+    done = {r[0] for r in conn.execute("SELECT date FROM scan_results WHERE sym=?", (INDEX,))}
+    return sorted(d for d in days if d > first and d not in done)
+
+
+def fill_gaps(conn, before: str, log) -> list[str]:
+    """Quét bù các phiên bị sót (không Telegram). Chạy trước khi quét phiên mới nhất để cờ "mới" so đúng phiên liền trước."""
+    quiet = logging.getLogger("scan.bu")            # không in lại tin nhắn của từng phiên cũ
+    quiet.setLevel(logging.WARNING)
+    filled = []
+    for d in missing_sessions(conn, before):
+        try:
+            run(log=quiet, at=d)
+            filled.append(d)
+        except Exception as e:                      # quét bù lỗi không được làm hỏng lần quét chính
+            conn.rollback()
+            log.warning("Không quét bù được phiên %s: %s", d, e)
+    if filled:
+        log.info("Đã quét bù %d phiên bị sót: %s", len(filled), ", ".join(filled))
+    return filled
+
+
 def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log=None, at=None):
     """at='YYYY-MM-DD': tạo lại kết quả của phiên cũ từ dữ liệu đã có, không tải mới, không gửi Telegram."""
     log = log or logging.getLogger("scan")
@@ -123,6 +155,9 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
         held_q = ("SELECT * FROM positions WHERE status='open'", ())
     for p in conn.execute(*held_q):
         held.setdefault(p["sym"], []).append(dict(p, targets=json.loads(p["targets"] or "[]")))
+    if not at and not symbols and not groups:       # máy tắt vài hôm: quét bù trước, dữ liệu giá đã tải đủ ở trên
+        conn.commit()                               # nhả khóa ghi: quét bù mở kết nối riêng
+        fill_gaps(conn, scan_date, log)
     skipped = 0
     for i, s in enumerate(syms, 1):
         try:
