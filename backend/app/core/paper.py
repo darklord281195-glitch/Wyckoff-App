@@ -9,6 +9,8 @@ Kết quả không lưu: mỗi lần xem tính lại từ phiên mua, nên luậ
 import datetime as dt
 import json
 
+from ..fmt import num, pct
+from . import topbook
 from .data import get_ohlcv
 from .positions import simulate
 from .costs import SLIP_FIXED, net_r
@@ -77,7 +79,7 @@ def _stats(xs):
     n = len(closed)
     return dict(n=len(xs), closed=n, open=sum(x["status"] == "đang giữ" for x in xs),
                 win=round(100 * sum(x["R"] > 0 for x in closed) / n) if n else None,
-                stop=round(100 * sum(x["exit_why"] in ("Cắt lỗ", "Thủng cắt lỗ dời") for x in closed) / n) if n else None,
+                stop=round(100 * sum(x["exit_why"] == "Cắt lỗ" for x in closed) / n) if n else None,
                 avg_r=round(sum(x["R"] for x in closed) / n, 2) if n else None)
 
 
@@ -103,7 +105,7 @@ def score(conn, live: dict | None = None) -> dict:
     cache, items = {}, []
     for t in _trades(conn):
         bars = cache.setdefault(t["sym"], get_ohlcv(conn, t["sym"], 4000, refresh=False))
-        items.append(dict({k: t[k] for k in ("id", "d", "at", "sym", "kind", "entry_px", "stop", "targets", "light",
+        items.append(dict({k: t[k] for k in ("id", "d", "at", "sym", "kind", "entry_px", "stop", "targets", "adj", "light",
                                               "rr", "vx", "close_pos", "why", "tape")}, **evaluate(t, bars, (live or {}).get(t["sym"])),
                           ready=(json.loads(t["plan"] or "{}").get("ready") or {}).get("score")))
     bt, updated = _bt(conn)
@@ -144,6 +146,16 @@ def open_syms(conn) -> set[str]:
             in ("đang giữ", "chờ dữ liệu")}
 
 
+def history_line(conn) -> str:
+    """Lịch sử của luật mua đẹp hiện tại (setup_bt), gắn vào tin tự mua và bảng kiểm tra để không mua theo bằng tiền thật
+    khi luật chưa có lãi. Rỗng nếu chưa chạy app.setup_bt."""
+    c = _cell(_bt(conn)[0].get((FULL, "Tất cả", "Tất cả"), {}))
+    if not c:
+        return ""
+    txt = " · ".join(f"{p}: thắng {num(x['win'])}%, R TB {'+' if x['avg_r'] > 0 else ''}{num(x['avg_r'], 2)}" for p, x in c.items())
+    return f"⚠️ Lịch sử luật mua đẹp: {txt}." + (" Chưa nên mua theo bằng tiền thật." if any(x["avg_r"] <= 0 for x in c.values()) else "")
+
+
 def _bt_text(bt: dict) -> str:
     return " · lịch sử " + " / ".join(f"{p}: {c['n']} lệnh, thắng {c['win']:.0f}%, R TB {c['avg_r']:+.2f}"
                                       for p, c in bt.items()) if bt else ""
@@ -171,7 +183,7 @@ def review_data(conn, before: int = 20) -> str:
     today = dt.date.today()
     last_friday = today.weekday() == 4 and (today + dt.timedelta(days=7)).month != today.month
     s = score(conn)
-    out = [f"Hôm nay: {today:%d/%m/%Y} · thứ 6 cuối tháng: {'CÓ – làm mục 7 Tổng kết tháng' if last_friday else 'không'}\n",
+    out = [f"Hôm nay: {today:%d/%m/%Y} · thứ 6 cuối tháng: {'CÓ – làm mục Tổng kết tháng' if last_friday else 'không'}\n",
            report(conn), "\n\n# Backtest kịch bản mua đẹp (app.setup_bt): CÙNG LUẬT với sổ, bằng chứng chính"]
     if s["variants"]:
         out.append(f"Chạy {s['bt_updated']}. Mua giá đóng cửa phiên đạt đủ điều kiện (KL cả ngày < TB20), bán theo luật, "
@@ -180,6 +192,10 @@ def review_data(conn, before: int = 20) -> str:
                 for v in s["variants"]]
     else:
         out.append("  (chưa chạy: python -m app.setup_bt)")
+    rets = [x["ret"] for x in s["items"] if x["status"] == "đã đóng"]
+    out.append("\n" + topbook.report(conn))
+    if rets:
+        out.append(f"Để so: sổ thử nghiệm đã đóng {len(rets)} lệnh, TB {pct(sum(rets) / len(rets))}/lệnh.")
     out.append("\n# Backtest cũ (app.backtest: khớp lệnh giới hạn theo tín hiệu, KHÁC luật mua đẹp, chỉ tham khảo): "
                "loại · số lệnh · % chạm T1 · % cắt lỗ · R TB")
     out += [f"  {r['plan']} · {r['n']} · {r['hit_t1']}% · {r['stop']}% · {r['avg_r']:+.2f}R"

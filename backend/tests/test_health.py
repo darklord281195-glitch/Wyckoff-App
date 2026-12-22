@@ -102,3 +102,43 @@ def test_sync_many_uses_fallback_rows_append_only(tmp_path, monkeypatch):
     got = conn.execute("SELECT sym, d, c FROM ohlcv WHERE d='2026-11-28' ORDER BY sym").fetchall()
     assert [tuple(r) for r in got] == [("AAA", "2026-11-28", 11.0)]
     assert conn.execute("SELECT count(*) FROM ohlcv WHERE sym='BBB'").fetchone()[0] == 2   # dữ liệu cũ của BBB còn nguyên
+
+
+def test_readjusted_prices_reload_full_history(tmp_path, monkeypatch):
+    """Mã vừa chia cổ tức: tải lại đủ đoạn lịch sử đang có (trước đây chỉ 500 ngày nên backtest mất mã đó)."""
+    conn = connect(tmp_path / "t.db")
+    conn.executemany("INSERT INTO ohlcv(sym,d,o,h,l,c,v) VALUES ('AAA',?,20,20,20,20,1)", [("2019-01-02",), ("2026-11-27",)])
+    conn.commit()
+    monkeypatch.setattr(data.corpact, "sync", lambda *a, **k: [])
+    asked, down = [], []
+
+    def fake(sym, days, retries=3, res="D"):                                   # giá cũ đã chia đôi
+        asked.append(days)
+        if len(asked) > 1 and down:
+            raise RuntimeError("mạng")
+        ds = ("2026-11-27", "2026-11-28") if days < 2000 else ("2019-01-02", "2026-11-27", "2026-11-28")
+        return data.Rows([dict(d=d, o=10, h=10, l=10, c=10, v=2.0) for d in ds])
+    monkeypatch.setattr(data, "fetch_remote", fake)
+    closes = lambda: [tuple(r) for r in conn.execute("SELECT d, c FROM ohlcv ORDER BY d")]
+    down.append(1)
+    assert data.sync_many(conn, ["AAA"], 500) == ["AAA"]                         # tải lại lỗi: báo lỗi, giữ nguyên bản cũ
+    assert closes() == [("2019-01-02", 20.0), ("2026-11-27", 20.0)]
+    down.clear(); asked.clear()
+    assert data.sync_many(conn, ["AAA"], 500) == [] and asked[1] > 2500
+    assert closes() == [("2019-01-02", 10.0), ("2026-11-27", 10.0), ("2026-11-28", 10.0)]
+
+
+def test_bell_is_off_only_when_the_afternoon_scan_is_not_running(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    st = lambda *now: tuple(health.bell_state(conn, at(2026, 12, *now)).values())       # 22/12/2026 là thứ 3
+    run = lambda t, status="ok": conn.execute("INSERT INTO job_runs(job,started,finished,status,detail) VALUES ('auto_buy',?,?,?,'{}')",
+                                              (f"2026-12-{t}:09+07:00", f"2026-12-{t}:30+07:00", status))
+    run("21T14:25")                                                        # hôm qua chạy đủ, hôm nay chưa chạy
+    assert [st(22, *t) for t in ((0, 5), (9, 0), (14, 19))] == [(None, False)] * 3      # chưa tới giờ: chưa báo hỏng
+    assert st(22, 14, 20) == st(22, 20, 0) == (None, True) and st(26, 15, 0) == (None, False)   # thứ 7 không quét
+    run("22T14:10")
+    assert st(22, 14, 19) == ("14:10", False) and st(22, 14, 21) == ("14:10", True)     # bị đóng sau lượt đầu
+    run("22T14:20", "error")
+    assert st(22, 14, 25) == ("14:10", True)                               # lượt lỗi không tính
+    run("22T14:25")
+    assert st(22, 14, 31) == st(22, 21, 0) == ("14:25", False)             # chạy đủ: tối vẫn bình thường

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Bell from "@/components/Bell";
 import NavLinks from "@/components/NavLinks";
 import "./globals.css";
 
@@ -22,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <nav className="nav">
             <Link href="/" className="brand"><span className="logo" aria-hidden>W</span>Wyckoff Scanner</Link>
             <NavLinks />
+            <Bell />
           </nav>
         </header>
         <div className="wrap">

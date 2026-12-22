@@ -7,12 +7,14 @@ Cách dùng (trong thư mục backend):
   .venv\\Scripts\\python -m app.rank_bt                    # mọi mã từ 2019-06-01, ghi bảng rank_bt + logs\\rank-bt-YYYYMMDD.csv
   .venv\\Scripts\\python -m app.rank_bt --symbols TCH,DPG --from 2024-01-01 --to 2024-12-31
   .venv\\Scripts\\python -m app.rank_bt --daily            # lấp snapshot rank_daily cho các phiên đã quét (chạy 1 lần)
+  .venv\\Scripts\\python -m app.rank_bt --book             # Sổ Top 10 (core/topbook.py) trên lịch sử, ghi bảng topbook_bt (~2 phút)
 
 Giới hạn: chỉ có mã đang niêm yết (survivorship, kết quả có thể đẹp hơn thực tế); chưa trừ phí và trượt giá;
 điểm tính ở giá đóng cửa phiên đầu tháng, mua giá mở cửa phiên sau.
 """
-import argparse, bisect, csv, datetime as dt, time
+import argparse, bisect, csv, datetime as dt, random, time
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 
 from .config import LOG_DIR, MIN_LIQ_BIL
 from .db import connect
@@ -20,8 +22,9 @@ from .core.data import get_ohlcv
 from .core.wyckoff import analyse
 from .core.foreign import net_sum
 from .core import fundamentals as fund
-from .core import rank as rank_mod
-from .backtest import HISTORY, _window, _liq
+from .core import rank as rank_mod, topbook
+from .backtest import HISTORY, _window, _liq, add_breadth, lights
+from .portfolio_bt import metrics, PERIODS as BOOK_PERIODS
 from .universe import universe, listing, INDEX
 from . import health
 
@@ -205,6 +208,94 @@ def print_report(res, hold, top_n, old=False):
               "(> 0,05 là có ích). Có lợi thế khi top > đủ TK ở CẢ 2019–23 lẫn 2024–26.")
 
 
+# ---------------------------------------------------------------- Sổ Top 10 trên lịch sử
+WORKERS, N_RAND = 6, 12
+BOOK_COLS = ("period", "name", "cagr", "lo", "hi", "mdd", "n", "win", "avg", "avg_win", "avg_loss", "days")
+
+
+def snaps(job):
+    """job = (danh sách mã, ngày đầu), chạy trong tiến trình riêng. Mọi phiên đủ thanh khoản, chỉ dùng dữ liệu tới phiên đó:
+    [(phiên, mã, có được xếp, factors)] + số mã trên MA50 / đủ thanh khoản mỗi phiên (cộng các nhóm lại để tính đèn)."""
+    syms, start = job
+    conn = connect(init=False)
+    IDX, lst = get_ohlcv(conn, INDEX, HISTORY + 400, refresh=False), listing(conn)
+    DI, out, up, tot = [r["d"] for r in IDX], [], defaultdict(int), defaultdict(int)
+    for s in syms:
+        R = get_ohlcv(conn, s, HISTORY + 400, refresh=False)
+        add_breadth(R, up, tot)
+        D, floor = [r["d"] for r in R], (lst.get(s) or {}).get("floor") or "UPCOM"
+        for i in range(max(bisect.bisect_left(D, start), 119), len(R)):
+            if _liq(R, i) < MIN_LIQ_BIL:
+                continue
+            W = _window(R, D, i)
+            r = analyse(W, _window(IDX, DI, bisect.bisect_right(DI, D[i]) - 1), floor)
+            if r:
+                out.append((D[i], s, r.get("tag") not in rank_mod.EXCLUDE_TAGS, rank_mod.factors(r, W)))
+    return out, dict(up), dict(tot)
+
+
+def book(conn, parts, start) -> list[dict]:
+    """Chạy topbook.replay trên lịch sử từ kết quả các snaps(). Sổ Top 10: TB của 5 cách chọn ngày xét trong tuần (một ngày
+    có thể đẹp do may). Đối chứng: chọn mã bừa trong mọi mã đủ thanh khoản, cùng luật, N_RAND lần; và mua-giữ VNINDEX."""
+    by, up, tot = defaultdict(list), defaultdict(int), defaultdict(int)
+    for rows, u, t in parts:
+        for d, *x in rows:
+            by[d].append(x)
+        for d in t:
+            up[d] += u.get(d, 0); tot[d] += t[d]
+    top = {}
+    for d, xs in by.items():
+        pool = [(s, raw) for s, ok, raw in xs if ok]
+        sc = rank_mod.pct_scores([raw for _, raw in pool])
+        top[d] = [s for *_, s in sorted((-x["total"], -round(x["dry"]), s) for (s, _), x in zip(pool, sc))]
+    IDX = get_ohlcv(conn, INDEX, HISTORY + 400, refresh=False)
+    days = [r["d"] for r in IDX if r["d"] >= start]
+    light, bars = lights(IDX, up, tot), topbook.loader(conn)
+    floors = {s: v.get("floor") for s, v in listing(conn).items()}
+    run = lambda picks, wd: topbook.replay(days, picks, light.get, bars, floors, wd)
+
+    def rand(seed):
+        rnd = random.Random(seed)
+        return lambda d: rnd.sample([x[0] for x in by[d]], min(topbook.KEEP, len(by[d])))
+
+    out = []
+    for name, runs in (("book", [run(lambda d: top.get(d, []), w) for w in range(5)]),
+                       ("random", [run(rand(k), k % 5) for k in range(N_RAND)]),
+                       ("vni", [dict(equity=[r["c"] for r in IDX if r["d"] >= start], trades=[])])):
+        for p, a, b in BOOK_PERIODS:
+            ix = [i for i, d in enumerate(days) if a <= d <= b]
+            ms = [metrics([days[i] for i in ix], [r["equity"][i] for i in ix]) for r in runs]
+            if not all(ms):                      # dưới 2 phiên trong giai đoạn
+                continue
+            cg, st = [m["cagr"] for m in ms], topbook.stats([t for r in runs for t in r["trades"] if a <= t["buy_d"] <= b])
+            out.append(dict(st, period=p, name=name, cagr=round(sum(cg) / len(cg), 1), lo=min(cg), hi=max(cg),
+                            mdd=round(sum(m["mdd"] for m in ms) / len(ms), 1), n=round(st["n"] / len(runs), 1)))
+    return out
+
+
+def save_book(conn, rows):
+    conn.execute("DELETE FROM topbook_bt")
+    conn.executemany(f"INSERT INTO topbook_bt({','.join(BOOK_COLS)},updated) VALUES ({','.join('?' * len(BOOK_COLS))},"
+                     "date('now','localtime'))", [tuple(r[c] for c in BOOK_COLS) for r in rows])
+    conn.commit()
+
+
+def run_book(conn, start):
+    t0, started = time.time(), health.now_vn().isoformat(timespec="seconds")
+    try:
+        syms, n = universe(conn), WORKERS * 4
+        with ProcessPoolExecutor(WORKERS) as ex:
+            parts = list(ex.map(snaps, [(syms[k::n], start) for k in range(n)]))
+        rows = book(conn, parts, start)
+        save_book(conn, rows)
+        health.record(conn, "topbook_bt", started, "ok", dict(seconds=round(time.time() - t0)))
+    except Exception as e:
+        health.record(conn, "topbook_bt", started, "error", dict(error=str(e)[:500]))
+        raise
+    print(f"Sổ Top 10 trên lịch sử từ {start} · {time.time() - t0:.0f} giây")
+    print(topbook.report(conn))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Kiểm chứng lịch sử Top tiềm năng")
     ap.add_argument("--from", dest="start", default="2019-06-01")
@@ -213,9 +304,12 @@ def main():
     ap.add_argument("--hold", type=int, default=20)
     ap.add_argument("--symbols", help="danh sách mã, mặc định toàn bộ (chỉ chạy đủ mọi mã mới ghi bảng rank_bt)")
     ap.add_argument("--daily", action="store_true", help="lấp snapshot rank_daily cho các phiên đã quét rồi thoát")
+    ap.add_argument("--book", action="store_true", help="chạy Sổ Top 10 trên lịch sử, ghi bảng topbook_bt rồi thoát")
     a = ap.parse_args()
     conn = connect()
     t0 = time.time()
+    if a.book:
+        return run_book(conn, a.start)
     if a.daily:
         n = rank_mod.backfill_daily(conn)
         print(f"Đã lưu Top tiềm năng {n} phiên trong {time.time() - t0:.0f} giây")

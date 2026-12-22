@@ -61,6 +61,11 @@ def test_verdict():
     assert sb.verdict(full, {"2019–23": st(90, 0.1), "2024–26": st(90, -0.1)}) == "kém hơn Đủ luật ở cả hai giai đoạn"
     assert sb.verdict(full, {"2019–23": st(90, 0.3), "2024–26": st(90, -0.1)}).startswith("chưa rõ")
     assert sb.verdict(full, {"2019–23": st(10, 0.9), "2024–26": st(90, 0.5)}) == "chưa đủ mẫu"
+    # đỡ lỗ hơn nhưng vẫn lỗ ở một giai đoạn: không đề xuất áp dụng
+    loss = sb.verdict(full, {"2019–23": st(90, 0.3), "2024–26": st(90, 0.0)}, "Thêm: MCDX có đỏ")
+    assert loss.startswith("chưa rõ")                                    # 0,0 không hơn 0,0
+    loss = sb.verdict({"2019–23": st(100, 0.1), "2024–26": st(100, -0.3)}, {"2019–23": st(90, 0.3), "2024–26": st(90, -0.1)})
+    assert loss.startswith("tốt hơn Đủ luật") and loss.endswith("chưa áp dụng")
     # kèm nghĩa theo loại biến thể: bỏ một điều kiện mà kém hơn = điều kiện đó có ích
     worse = {"2019–23": st(90, 0.1), "2024–26": st(90, -0.1)}
     assert sb.verdict(full, worse, "Bỏ: phiên quay đầu").endswith(": điều kiện này có ích")
@@ -84,6 +89,11 @@ def test_save_then_paper_shows_backtest(tmp_path):
     light = next(g for g in s["groups"] if g["name"] == "Đèn lúc mua")
     assert [(r["label"], r["n"], r["bt"]["2024–26"]["avg_r"]) for r in light["rows"]] == [("xanh", 0, 0.5)]   # sổ chưa có lệnh vẫn có dòng
     assert "Bỏ: phiên quay đầu" in paper.review_data(conn)
+    assert "thắng 100%, R TB +0,50" in paper.history_line(conn) and "Chưa nên mua" not in paper.history_line(conn)
+    conn.execute("UPDATE setup_bt SET avg_r=-0.3 WHERE variant=? AND period='2024–26'", (paper.FULL,))
+    assert paper.history_line(conn).endswith("R TB -0,30. Chưa nên mua theo bằng tiền thật.")
+    conn.execute("DELETE FROM setup_bt")
+    assert paper.history_line(conn) == ""
 
 
 def test_evaluate_live_marks_open_trade_only():

@@ -46,6 +46,7 @@ export type Ohlcv = { d: string; o: number; h: number; l: number; c: number; v: 
 export type Position = {
   id: number; sym: string; kind: string | null; entry_d: string; entry_px: number; qty: number | null;
   stop: number; targets: number[]; note: string | null; sold: number;   // sold: số cp đã bán (bảng sales)
+  adj?: number;   // hệ số đã nhân vào giá vốn, cắt lỗ, mục tiêu vì cổ tức / chia cổ phiếu; 1 = chưa quy đổi
   c?: number; d?: string; days?: number; pnl?: number; cur_stop?: number; left?: number; hit?: number;
   next?: number | null; pending?: string | null; sold_out?: string | null;   // ngày luật đã bán hết
   events?: { d: string; kind: string; text: string }[];
@@ -69,7 +70,7 @@ export type PortfolioRisk = {
   light: string | null; factor: number; warnings: string[];
 };
 /** Nhật ký (/api/journal): R thật vs R theo luật, cờ vi phạm. */
-export type JournalItem = { id: number; sym: string; kind: string | null; entry_d: string; entry_px: number; stop0: number;
+export type JournalItem = { id: number; sym: string; kind: string | null; entry_d: string; entry_px: number; adj?: number; stop0: number;
   qty: number | null; status: string; last_sale: string | null; r_real: number | null; r_rule: number | null;
   diff: number | null; rule_done: boolean; flags: string[];
   /** điểm sai (ok=false, kèm cách khắc phục) và điểm làm tốt của lệnh */
@@ -123,8 +124,11 @@ export type FlowRow = { icb: string; name: string; share: number; share_prev: nu
 export type Flow = { end: string; start: string; prev_start: string; prev_end: string; short: number; long: number;
   total: number; total_prev: number; idx_ret: number; rows: FlowRow[]; weeks: string[];
   heat: { icb: string; name: string; cells: number[] }[]; error?: string };
+/** RS = giá mã ÷ VNINDEX, thang 100 = đỉnh 120 phiên tới phiên d (v, hi: từng phiên của ohlcv); dry = KL TB 10 / TB 60 phiên */
+export type Rs = { d: string; now: number; peak: string; v: (number | null)[]; hi: (number | null)[]; dry: number | null };
 export type SymbolData = {
   sym: string; groups: string[]; name: string | null; floor: string | null; sector: string | null; unit: "pt" | "k"; ohlcv: Ohlcv[]; analysis: Analysis | null;
+  rs?: Rs | null;   // chỉ cổ phiếu có đủ 120 phiên
   signals: Signal[]; in_watchlist: boolean;
   at: string | null;   // ngày đang xem (null = phiên mới nhất)
   start: string | null; // đầu khoảng phân tích tự chọn (null = dò mặc định 190 phiên)
@@ -189,6 +193,18 @@ export type TopResp = {
   dropped: { sym: string; prev_pos: number; pos?: number; total?: number; reason?: string }[];
   validation: { rows: RankBt[]; updated: string } | null;
 };
+/** Sổ Top 10 (giấy, /api/topbook). ret / vni: % từ ngày bắt đầu; date null = chưa tới ngày bắt đầu; todo: việc phiên tới (mã bán -> lý do);
+ *  history: cùng luật trên lịch sử (python -m app.rank_bt --book), cagr/lo/hi = %/năm TB, thấp nhất, cao nhất các lần chạy. */
+export type TopBook = {
+  start: string; date: string | null; light: string | null; ret: number | null; vni: number | null;
+  rule: { slots: number; hold: number; keep: number; stop: number; min_closed: number };
+  stats: { n: number; win: number | null; avg: number | null; avg_win: number | null; avg_loss: number | null; days: number | null };
+  held: { sym: string; buy_d: string; buy_px: number; last: number; stop: number; days: number; left: number; ret: number }[];
+  trades: { sym: string; buy_d: string; buy_px: number; sell_d: string; sell_px: number; why: string; days: number; ret: number }[];
+  todo: { sell: Record<string, string>; buy: string[] };
+  history: { period: string; name: "book" | "random" | "vni"; cagr: number; lo: number; hi: number; mdd: number; n: number;
+    win: number | null; avg: number | null; avg_win: number | null; avg_loss: number | null; days: number | null; updated: string }[];
+};
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`${API}${path}`, { cache: "no-store", ...init });
@@ -202,6 +218,8 @@ export const num = (x: number | null | undefined, d = 0) => (x == null ? "–" :
 /** giá nghìn đồng -> đồng (12.65 -> 12.650); chỉ số giữ 2 số lẻ */
 export const price = (x: number | null | undefined, unit: "pt" | "k" = "k") =>
   x == null ? "–" : unit === "pt" ? nf(2).format(x) : nf(0).format(Math.round(x * 1000));
+/** Giá thật lúc mua, khi giá đang hiện đã quy đổi theo cổ tức / chia cổ phiếu; chưa quy đổi thì rỗng. */
+export const paid = (px: number, adj?: number) => (adj && Math.abs(adj - 1) > 1e-6 ? ` (lúc mua ${price(px / adj)})` : "");
 export const pct = (x: number | null | undefined, d = 1) => (x == null ? "–" : (x > 0 ? "+" : "") + nf(d).format(x) + "%");
 export const day = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 export const fullDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
@@ -212,8 +230,11 @@ export const STAGE_LABEL: Record<string, string> = {
 export const GROUP_LABEL: Record<string, string> = {
   ck: "Chứng khoán", bds: "Bất động sản", nh: "Ngân hàng", dtc: "Đầu tư công", thep: "Thép", wl: "Watchlist",
 };
-/** Cảnh báo trong phiên (/api/intraday): kind buy = app mua thử nghiệm lúc 14h10, stop/target/zone = cảnh báo giá. */
+/** Cảnh báo trong phiên (/api/intraday): kind buy = đạt kịch bản mua đẹp (📒 app mua thử, 🔔 sổ đang giữ), stop/target/zone = cảnh báo giá. */
 export type IntradayAlert = { date: string; sym: string; kind: string; text: string | null; at: string | null };
+/** Chuông (/api/bell): mã đạt kịch bản mua đẹp hôm nay, mới nhất trước; scanned = giờ quét gần nhất, null = hôm nay chưa quét;
+ *  off = lẽ ra đã quét mà không có lượt nào xong. */
+export type BellData = { rows: IntradayAlert[]; scanned: string | null; off: boolean; history: string };
 /** Backtest kịch bản mua đẹp (app.setup_bt) theo giai đoạn "2019–23" / "2024–26": số lệnh, % thắng, R TB, KTC95%. */
 export type BtCell = Record<string, { n: number; win: number; avg_r: number; ci_lo: number; ci_hi: number }>;
 /** Thống kê một nhóm lệnh thử nghiệm; win/stop là % trên số lệnh đã đóng; bt = cùng nhóm trong backtest cùng luật. */
@@ -222,7 +243,7 @@ export type PaperStats = { n: number; closed: number; open: number; win: number 
 /** Một biến thể luật trong backtest cùng luật (bỏ / thêm điều kiện), verdict = so với Đủ luật ở cả hai giai đoạn. */
 export type PaperVariant = { variant: string; verdict: string | null; periods: BtCell };
 /** Một lệnh trong sổ thử nghiệm (/api/paper) kèm kết quả theo luật bán. */
-export type PaperItem = { id: number; d: string; at: string | null; sym: string; kind: string | null; entry_px: number; stop: number;
+export type PaperItem = { id: number; d: string; at: string | null; sym: string; kind: string | null; entry_px: number; stop: number; adj?: number;
   targets: number[]; light: string | null; rr: number | null; vx: number | null; close_pos: number | null; why: string | null;
   status: string; R: number | null; ret?: number; last?: number; last_d?: string; live?: boolean; atc?: number; atc_gap?: number; R_close?: number | null; exit_d: string | null; exit_why: string | null; hit_t1?: boolean; days: number;
   events: { d: string; kind: string; text: string }[] };

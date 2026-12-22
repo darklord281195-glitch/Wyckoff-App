@@ -2,13 +2,17 @@
 import datetime as dt
 import json
 
+from fastapi.testclient import TestClient
+
+from app import api
 from app import intraday as it
 from app.core import paper
 from app.db import connect
 
 TODAY = "2026-11-30"
 NOW = dt.datetime(2026, 11, 30, 14, 20, tzinfo=it.VN)
-PLAN = dict(kind="LPS", entry_lo=9.9, entry_hi=10.3, stop=9.5, rr=3.0, targets=[dict(k="T1", price=11.0)], selloff=None)
+PLAN = dict(kind="LPS", entry_lo=9.9, entry_hi=10.3, stop=9.5, rr=3.0, main_target="T1", targets=[dict(k="T1", price=12.3)],
+            selloff=None)            # mua 10,2: lãi 2,1 / lỗ 0,7 = 3,0 lần
 
 
 def bars(n=25, today=None):
@@ -30,7 +34,9 @@ def test_good_setup_rules():
     st[-2].update(h=10.6, c=10.5, v=1.2)
     assert it.good_setup(dict(PLAN, kind="Spring/Test"), st)[0]           # phiên Test không cần tăng giá
     assert "KL" in ok(v=0.9)[1]
-    assert "lời/lỗ" in ok(plan=dict(rr=1.8))[1]
+    near = dict(targets=[dict(k="T1", price=11.5)])                        # kế hoạch (giữa vùng) ghi 3,0 nhưng mua 10,2 chỉ còn 1,9
+    assert ok(plan=near)[1] == "lời/lỗ 1,9 < 2" and ok(plan=near, c=10.13)[0]   # mua thấp hơn thì đủ 2 lần
+    assert "dưới cắt lỗ" in next(x for x in it.checklist(PLAN, bars(today=dict(c=9.4, l=9.3))) if x["key"] == "rr")["why"]
     assert not ok(plan=dict(kind="Không vào"))[0]
     # vừa bán mạnh: cần ≥ 2 phiên lùi KL thấp sau phiên đó (tính cả hôm nay)
     R = bars(); R[-2]["v"] = 1.0
@@ -56,7 +62,7 @@ def _db(tmp_path):
 
 def test_auto_buy_writes_paper_book_once_and_not_portfolio(tmp_path, monkeypatch):
     conn = _db(tmp_path)
-    plans = {"AAA": PLAN, "BBB": dict(PLAN, rr=2.5)}
+    plans = {"AAA": PLAN, "BBB": dict(PLAN, targets=[dict(k="T1", price=11.95)])}      # lời/lỗ 3,0 và 2,5
     monkeypatch.setattr(it, "get_ohlcv", lambda c, s, d, refresh: [dict(r) for r in conn.execute(
         "SELECT d,o,h,l,c,v FROM ohlcv WHERE sym=? ORDER BY d", (s,))])
     monkeypatch.setattr(paper, "get_ohlcv", it.get_ohlcv)
@@ -83,6 +89,42 @@ def test_auto_buy_writes_paper_book_once_and_not_portfolio(tmp_path, monkeypatch
     assert (item["atc"], item["atc_gap"]) == (10.2, 0.0) and item["R_close"] is not None
 
 
+def test_stock_the_book_holds_still_rings_but_is_not_bought_again(tmp_path, monkeypatch):
+    conn = _db(tmp_path)
+    monkeypatch.setattr(it, "get_ohlcv", lambda c, s, d, refresh: [dict(r) for r in conn.execute(
+        "SELECT d,o,h,l,c,v FROM ohlcv WHERE sym=? ORDER BY d", (s,))])
+    monkeypatch.setattr(paper, "get_ohlcv", it.get_ohlcv)
+    monkeypatch.setattr(it, "analyse", lambda R, *a: dict(plan=PLAN if R[-1].get("sym") == "AAA" else None, range=dict(res=11)))
+    monkeypatch.setattr(it, "traffic_light", lambda *a: dict(light="red"))
+    paper.record(conn, [dict(d=bars(130)[-3]["d"], at="14:10", sym="AAA", kind="LPS", entry_px=10.0, stop=9.5, targets=[12.3],
+                             light="red", rr=3, vx=0.5, close_pos=1, why="", plan=PLAN)])
+    assert paper.open_syms(conn) == {"AAA"}
+    said = []
+    ring = lambda: it.auto_buy(conn, fetch=lambda s, days: [dict(bars()[-1], sym=s)], now=NOW, log=said.append, trades=lambda s: None)
+    (line,) = ring()
+    assert line.startswith("🔔 AAA 10.200 · LPS") and line.endswith(" · sổ thử nghiệm đang giữ · đèn đỏ")
+    assert said[0].startswith("🔔 Đạt kịch bản mua đẹp lúc 14:20") and line in said[0]
+    assert [tuple(r) for r in conn.execute("SELECT date, sym, kind, text, at FROM intraday_alerts")] == [(TODAY, "AAA", "buy", line, "14:20")]
+    assert conn.execute("SELECT count(*) FROM paper_trades").fetchone()[0] == 1      # sổ không mua chồng
+    assert ring() == []                                                    # mỗi mã báo 1 lần/ngày
+
+
+def test_bell_has_todays_buys_and_last_good_scan(tmp_path, monkeypatch):
+    conn = connect(tmp_path / "t.db")
+    monkeypatch.setattr(api, "conn", conn)
+    get = lambda: TestClient(api.app).get("/api/bell").json()
+    today = dt.datetime.now(it.VN).date().isoformat()
+    runs = lambda *rows: conn.executemany("INSERT INTO job_runs(job,started,finished,status,detail) VALUES ('auto_buy',?,?,?,'{}')", rows)
+    runs(("2020-01-02T14:25:00+07:00", "2020-01-02T14:25:09+07:00", "ok"))
+    assert [get()[k] for k in ("rows", "scanned", "history")] == [[], None, ""]                # hôm khác có quét, hôm nay chưa lần nào
+    conn.executemany("INSERT INTO intraday_alerts(date,sym,kind,text,at) VALUES (?,?,?,?,?)", [
+        (today, "AAA", "buy", "📒 AAA", "14:10"), (today, "BBB", "buy", "🔔 BBB", "14:15"),
+        (today, "CCC", "stop", "⛔ CCC", "14:20"), ("2020-01-02", "DDD", "buy", "📒 DDD", "14:25")])
+    runs((f"{today}T14:15:09+07:00", f"{today}T14:15:30+07:00", "ok"), (f"{today}T14:20:36+07:00", f"{today}T14:20:39+07:00", "error"))
+    conn.commit()
+    assert [r["sym"] for r in get()["rows"]] == ["BBB", "AAA"] and get()["scanned"] == "14:15"    # lượt lỗi không tính là đã quét
+
+
 def test_paper_evaluate_stop_and_target():
     t = dict(d="2026-12-01", entry_px=10.0, stop=9.5, targets=[11.0, 12.0])
     b = lambda d, h, l, c: dict(d=d, o=c, h=h, l=l, c=c, v=1)
@@ -93,6 +135,22 @@ def test_paper_evaluate_stop_and_target():
                              b("2026-12-03", 12.2, 10.4, 12.1)])
     assert win["status"] == "đã đóng" and win["hit_t1"] and win["R"] > 2
     assert paper.evaluate(t, [b("2026-11-30", 10, 10, 10)])["status"] == "chờ dữ liệu"     # chưa có nến phiên mua
+
+
+def test_review_data_has_avg_return_to_compare_books(tmp_path, monkeypatch):
+    conn = connect(tmp_path / "t.db")
+    monkeypatch.setattr(paper, "score", lambda c, live=None: dict(summary=paper._stats([]), groups=[], variants=[], bt_updated=None, items=[]))
+    assert "Để so" not in paper.review_data(conn)
+    it2 = [dict(id=i, d="2026-12-01", sym="AAA", kind="LPS", entry_px=10, status=st, exit_why=None, exit_d=None, R=0.1, ret=r, events=[])
+           for i, (st, r) in enumerate([("đã đóng", 4.0), ("đã đóng", -10.0), ("đang giữ", 50.0)])]
+    monkeypatch.setattr(paper, "score", lambda c, live=None: dict(summary=paper._stats(it2), groups=[], variants=[], bt_updated=None, items=it2))
+    monkeypatch.setattr(paper, "_trades", lambda c: [dict(x, at="14:10", stop=9, targets=[], light="red", rr=2, vx=1, close_pos=1, why="", plan=None) for x in it2])
+    assert "đã đóng 2 lệnh, TB -3,0%/lệnh" in paper.review_data(conn)
+
+
+def test_stop_rate_ignores_trailing_exit_in_profit():
+    x = lambda r, why: dict(status="đã đóng", R=r, exit_why=why)
+    assert paper._stats([x(0.2, "Thủng cắt lỗ dời"), x(-1.5, "Cắt lỗ")])["stop"] == 50       # cùng cách đếm với backtest.stats
 
 
 def test_checklist_is_the_rule_source_of_good_setup():
@@ -130,7 +188,7 @@ def test_verdict_levels():
     R, good = bars(), it.checklist(PLAN, bars())
     assert [it.verdict(good, light, 10.2, PLAN)[0] for light in ("green", "yellow", "red")] == ["buy", "half", "red"]
     assert it.verdict(it.checklist(PLAN, bars(today=dict(c=10.4, h=10.45))), "green", 10.4, PLAN)[0] == "no"   # không mua đuổi
-    assert it.verdict(it.checklist(dict(PLAN, rr=1.5), R), "green", 10.2, PLAN)[0] == "no"
+    assert it.verdict(it.checklist(dict(PLAN, targets=[dict(k="T1", price=11.25)]), R), "green", 10.2, PLAN)[0] == "no"
     code, text = it.verdict(it.checklist(PLAN, bars(today=dict(c=10.0, h=10.3))), "green", 10.0, PLAN)
     assert code == "wait" and "nửa dưới" in text
 

@@ -137,6 +137,22 @@ def rs_vs_index(R, IDX):
     return out
 
 
+RS_WIN = 120
+
+
+def rs_line(R, IDX, d):
+    """Đường RS = giá mã ÷ VNINDEX từng phiên của R, thang 100 = đỉnh RS của RS_WIN phiên tới phiên `d`.
+    v: RS (None nếu thiếu VNINDEX phiên đó); hi: đỉnh RS của RS_WIN phiên tới phiên đó; now: RS tại `d`; peak: ngày
+    có đỉnh. None khi chưa đủ RS_WIN phiên."""
+    ix = {r["d"]: r["c"] for r in IDX}
+    v = [r["c"] / ix[r["d"]] if ix.get(r["d"]) else None for r in R]
+    hi = [max(x for x in v[i - RS_WIN + 1:i + 1] if x) if v[i] and i >= RS_WIN - 1 else None for i in range(len(v))]
+    n = max((i for i, r in enumerate(R) if r["d"] <= d and hi[i]), default=None)
+    if n is None: return None
+    pct = lambda xs: [x and round(x / hi[n] * 100, 2) for x in xs]
+    return dict(d=R[n]["d"], now=round(v[n] / hi[n] * 100, 1), peak=R[v.index(hi[n], n - RS_WIN + 1)]["d"], v=pct(v), hi=pct(hi))
+
+
 def _climax(R, V, i):
     """Phiên cao trào: KL hoặc biên độ ≥ CLIMAX lần TB20."""
     vx = _ratio(V[i], _mean(V[max(0, i - 20):i])) or 0

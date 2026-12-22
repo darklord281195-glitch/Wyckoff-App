@@ -22,6 +22,26 @@ def _mean(xs):
     return sum(xs) / len(xs) if xs else 0.0
 
 
+def main_target(p: dict) -> dict | None:
+    return next((t for t in p.get("targets") or [] if t.get("k") == p.get("main_target")), None)
+
+
+def rr_at(p: dict, px: float) -> float | None:
+    """Lời/lỗ tới mục tiêu chính nếu mua ở giá px (luật skill: tính từ giá mua thật). p["rr"] tính từ giữa vùng mua, nên
+    mua gần cận trên thì p["rr"] đẹp hơn thực tế. None: kế hoạch chưa có mục tiêu, hoặc px đã ở dưới cắt lỗ."""
+    t, stop = main_target(p), p.get("stop")
+    return round((t["price"] - px) / (px - stop), 1) if t and stop and px > stop else None
+
+
+def scaled(p: dict, k: float) -> dict:
+    """Kế hoạch đã lưu, quy sang thang giá điều chỉnh hiện tại (k = data.adj_factor)."""
+    if k == 1:
+        return p
+    x = lambda v: v and round(v * k, 3)
+    return dict(p, entry_lo=x(p.get("entry_lo")), entry_hi=x(p.get("entry_hi")), stop=x(p.get("stop")),
+                targets=[dict(t, price=x(t["price"])) for t in p.get("targets") or []])
+
+
 # ---------------------------------------------------------------- bước giá
 def on_tick(p, floor, up=False):
     """Làm tròn p xuống (mặc định) hoặc lên theo bước giá của sàn; floor=None thì giữ nguyên."""

@@ -40,7 +40,7 @@ def test_mcdx_advisory_does_not_block():
     R[-3]["l"] = 9.1                                                # đáy nhịp lùi đã giữ đủ 2 phiên
     R[-1]["v"] = 0.5                                                # phiên quay đầu KL nhích lên
     R.append(dict(d="2026-12-01", o=9.2, h=9.3, l=9.15, c=9.29, v=0.5))
-    plan = dict(kind="LPS", entry_lo=9.1, entry_hi=9.4, stop=8.8, rr=3.0, targets=[dict(k="T1", price=10.5)], selloff=None)
+    plan = dict(kind="LPS", entry_lo=9.1, entry_hi=9.4, stop=8.8, rr=3.0, main_target="T1", targets=[dict(k="T1", price=10.5)], selloff=None)
     items = it.checklist(plan, R)
     adv = next(x for x in items if x["key"] == "mcdx")
     assert adv["ok"] is False and adv["advisory"] and it.good_setup(plan, R)[0]                 # không chặn tự mua

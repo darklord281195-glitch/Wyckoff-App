@@ -50,12 +50,11 @@ def open_positions(conn) -> list[dict]:
         p = dict(row, targets=json.loads(row["targets"] or "[]"))
         p["sold"] = conn.execute("SELECT COALESCE(sum(qty),0) FROM sales WHERE pos_id=?", (p["id"],)).fetchone()[0]
         bars = [r for r in get_ohlcv(conn, p["sym"], 4000, refresh=False) if r["d"] >= p["entry_d"]]
-        if bars:
-            s = simulate(p["entry_px"], p["stop"], p["targets"], bars)
-            p.update(c=bars[-1]["c"], d=bars[-1]["d"], days=len(bars) - 1,
-                     pnl=round((bars[-1]["c"] / p["entry_px"] - 1) * 100, 1),
-                     cur_stop=s["stop"], left=s["left"], hit=s["hit"], next=s["next"], pending=s["pending"],
-                     sold_out=None if s["open"] else s["exits"][-1]["d"], events=s["events"][-3:])
+        s = simulate(p["entry_px"], p["stop"], p["targets"], bars)
+        last = bars[-1] if bars else dict(d=p["entry_d"], c=p["entry_px"])      # ghi trong phiên: nến hôm nay chưa vào DB
+        p.update(c=last["c"], d=last["d"], days=max(len(bars) - 1, 0), pnl=round((last["c"] / p["entry_px"] - 1) * 100, 1),
+                 cur_stop=s["stop"], left=s["left"], hit=s["hit"], next=s["next"], pending=s["pending"],
+                 sold_out=None if s["open"] else s["exits"][-1]["d"], events=s["events"][-3:])
         out.append(p)
     return out
 

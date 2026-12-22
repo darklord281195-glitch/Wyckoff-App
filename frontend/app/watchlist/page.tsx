@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
-import { api, Position, Row, Sale, day, fullDate, num, pct, price } from "@/lib/api";
+import { api, Position, Row, Sale, day, fullDate, num, paid, pct, price } from "@/lib/api";
 import RiskCard from "@/components/RiskCard";
 import JournalCard from "@/components/JournalCard";
 
@@ -85,7 +85,7 @@ export default function Watchlist() {
                     <tr>
                       <td><Link href={`/symbol/${p.sym}`}><b>{p.sym}</b></Link></td>
                       <td className="n">{fullDate(p.entry_d)}</td>
-                      <td className="n">{price(p.entry_px)}</td>
+                      <td className="n">{price(p.entry_px)}<span className="muted">{paid(p.entry_px, p.adj)}</span></td>
                       <td className="n">{p.sold && p.qty ? `${num(held(p))}/${num(p.qty)}` : num(p.qty)}</td>
                       <td className="n">{price(p.c)}</td>
                       <td className={`n ${(p.pnl ?? 0) >= 0 ? "up" : "down"}`}>{pct(p.pnl)}</td>

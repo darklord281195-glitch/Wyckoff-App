@@ -32,7 +32,8 @@ def plan_text(p: dict | None) -> str:
     return s
 
 
-def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool) -> list[dict]:
+def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool, adj: float = 1.0) -> list[dict]:
+    """prev: kết quả quét phiên trước; adj: hệ số đưa giá trong prev về thang giá của r (khác 1 khi hôm nay là ngày GDKHQ)."""
     out = []
     if not r or r.get("tag") in (None, "mới tạo đáy"):
         return out
@@ -86,8 +87,8 @@ def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool) -> list[dict
         if prev.get("stage") == "D" and r["stage"] in ("failed", "BC"):
             add("Rời Pha D", f"{sym} {_p(r['c'])} · {prev.get('tag')} → {r['tag']}")
         pstop = (prev.get("plan") or {}).get("stop") or (prev.get("levels") or {}).get("invalid")
-        if pstop and r["c"] < pstop <= prev.get("c", 0):
-            add("Gãy hỗ trợ", f"{sym} {_p(r['c'])} · thủng mốc cắt lỗ {_p(pstop)}")
+        if pstop and r["c"] < pstop * adj and pstop <= prev.get("c", 0):
+            add("Gãy hỗ trợ", f"{sym} {_p(r['c'])} · thủng mốc cắt lỗ {_p(pstop * adj)}")
     # phân phối: chỉ UTAD có tác dụng trong kiểm chứng 2019–2026 (10 phiên sau kém TB 0,5–0,9 điểm %, yếu);
     # SOW/LPSY không khác trung bình nên chỉ hiển thị trên web, không báo
     # UTAD xác nhận hôm nay = phiên đóng cửa lại dưới đỉnh (có thể sau 1–4 phiên đóng cửa trên đỉnh)

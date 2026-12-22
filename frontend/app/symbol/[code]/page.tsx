@@ -94,10 +94,11 @@ export default function SymbolPage({ params }: { params: Promise<{ code: string 
       </div>}
 
       {!at && u === "k" && a?.plan?.entry_lo != null && <PreBuyCheck sym={d.sym} />}
-      {!at && u === "k" && <TradesCard sym={d.sym} />}
 
-      <section className="card"><WyckoffChart sym={d.sym} data={d.ohlcv} analysis={a} unit={u} stats={d.plan_stats}
+      <section className="card"><WyckoffChart sym={d.sym} data={d.ohlcv} rs={d.rs} light={d.scenario_stats?.light} analysis={a} unit={u} stats={d.plan_stats}
         sel={at ? { from: start ?? at, to: at } : null} onRange={(f, t) => pick(t, f)} /></section>
+
+      {!at && u === "k" && <TradesCard sym={d.sym} />}
 
       {d.market_review && <MarketReviewCard r={d.market_review} />}
 

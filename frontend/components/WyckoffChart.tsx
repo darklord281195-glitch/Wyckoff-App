@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   createChart, ColorType, CrosshairMode, LineStyle, IChartApi, ISeriesApi, SeriesMarker, Time,
 } from "lightweight-charts";
-import { api, num, pct, fullDate, price as fmtPrice, type Analysis, type Ohlcv, type Plan, type PlanStats } from "@/lib/api";
+import { api, num, pct, fullDate, price as fmtPrice, type Analysis, type Ohlcv, type Plan, type PlanStats, type Rs } from "@/lib/api";
 import { channelWyckoff } from "@/lib/channelWyckoff";
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -110,6 +110,8 @@ type Node = { n: number; price: number; label?: string };   // n = số phiên t
 const SC_KEY = "wyckoff.scenario";                          // localStorage: bật/tắt kịch bản
 const ICHI_KEY = "wyckoff.ichimoku";                        // localStorage: bật/tắt mây Ichimoku
 const ICHI_SHIFT = 26;
+const MA_KEY = "wyckoff.ma";                                // localStorage: bật/tắt MA20/50/200 trên giá
+const MAS: [number, string][] = [[20, "#0ea5e9"], [50, "#f59e0b"], [200, "#be185d"]];
 /** Ichimoku 9-26-52: Senkou A/B dời tới trước 26 nến (chỉ số có thể ≥ số nến), Chikou lùi 26 nến */
 export function ichimoku(rows: Ohlcv[]) {
   const n = rows.length, mid = (i: number, p: number) => {
@@ -159,6 +161,8 @@ function chGeom(c: Channel, idx: (q: ChPt) => number | null) {
 const AUTO_KEY = "wyckoff.automarks";                     // localStorage: bật/tắt mốc Wyckoff tự dò
 const IND_KEY = "wyckoff.indicators";                      // localStorage: bật/tắt RSI/MACD
 const MCDX_KEY = "wyckoff.mcdx";                           // localStorage: bật/tắt MCDX
+const RS_KEY = "wyckoff.rs";                               // localStorage: bật/tắt RS so VNINDEX
+const RS_OK = 0.9;                                         // khỏe = RS từ 90% đỉnh 120 phiên trở lên
 
 /** Kịch bản minh họa theo kế hoạch: nhánh thành công (vào -> T1 -> T2...) và nhánh hỏng (vào -> cắt lỗ).
  *  Thời gian ước lượng: vào sau 1 phiên nếu đang trong vùng, không thì 5 phiên; T1 trong ¾ hạn time_stop; mỗi mục tiêu sau +15 phiên. */
@@ -215,10 +219,12 @@ function volatility(rows: Ohlcv[], i: number) {
 }
 
 /** Nến ngày/tuần + KL + vùng SC–AR + mốc Wyckoff. Phân tích luôn theo khung ngày; khung tuần để xem bối cảnh. */
-export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, stats }: {
+export default function WyckoffChart({ sym, data, rs, light, analysis, unit, sel, onRange, stats }: {
   /** mã: có thì cho xem khung 1 giờ (tải riêng từ VNDirect) */
   sym?: string;
-  data: Ohlcv[]; analysis: Analysis | null; unit: "pt" | "k";
+  data: Ohlcv[]; rs?: Rs | null; analysis: Analysis | null; unit: "pt" | "k";
+  /** đèn thị trường của phiên đang xem: đèn đỏ thì khung RS không xếp loại tốt / xấu */
+  light?: string | null;
   /** kết quả backtest của loại kế hoạch hiện tại, hiện cạnh kịch bản */
   stats?: PlanStats | null;
   /** khoảng đang phân tích (tô nền); from = to khi chỉ chọn một ngày */
@@ -275,11 +281,24 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
     setShowMcdx(!showMcdx);
     try { localStorage.setItem(MCDX_KEY, showMcdx ? "0" : "1"); } catch { /* không có storage */ }
   };
+  const box4 = useRef<HTMLDivElement>(null);
+  const [showRs, setShowRs] = useState(true);                 // RS so VNINDEX bên dưới: mặc định bật
+  useEffect(() => { try { if (localStorage.getItem(RS_KEY) === "0") setShowRs(false); } catch { /* không có storage */ } }, []);
+  const toggleRs = () => {
+    setShowRs(!showRs);
+    try { localStorage.setItem(RS_KEY, showRs ? "0" : "1"); } catch { /* không có storage */ }
+  };
   const [showIchi, setShowIchi] = useState(false);            // mây Ichimoku trên biểu đồ giá: mặc định tắt
   useEffect(() => { try { if (localStorage.getItem(ICHI_KEY) === "1") setShowIchi(true); } catch { /* không có storage */ } }, []);
   const toggleIchi = () => {
     setShowIchi(!showIchi);
     try { localStorage.setItem(ICHI_KEY, showIchi ? "0" : "1"); } catch { /* không có storage */ }
+  };
+  const [showMa, setShowMa] = useState(false);                // MA20/50/200 trên biểu đồ giá: mặc định tắt
+  useEffect(() => { try { if (localStorage.getItem(MA_KEY) === "1") setShowMa(true); } catch { /* không có storage */ } }, []);
+  const toggleMa = () => {
+    setShowMa(!showMa);
+    try { localStorage.setItem(MA_KEY, showMa ? "0" : "1"); } catch { /* không có storage */ }
   };
   const sc = useMemo(() => (tf === "D" && unit === "k" && analysis ? scenario(analysis.plan, analysis.c) : null), [tf, unit, analysis]);
 
@@ -477,6 +496,16 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
     });
     candles.setData(rows.map((r) => ({ time: T(r.d), open: r.o, high: r.h, low: r.l, close: r.c })));
     candleRef.current = candles;
+    if (showMa) {   // MA giá đóng cửa theo số nến của khung đang xem
+      for (const [len, color] of MAS) {
+        let s = 0;
+        chart.addLineSeries({ color, lineWidth: 1, title: `MA${len}`, priceLineVisible: false, crosshairMarkerVisible: false })
+          .setData(rows.flatMap((r, i) => {
+            s += r.c - (i >= len ? rows[i - len].c : 0);
+            return i >= len - 1 ? [{ time: T(r.d), value: s / len }] : [];
+          }));
+      }
+    }
 
     const vol = chart.addHistogramSeries({
       priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false,
@@ -677,9 +706,34 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
       if (r0) ts.setVisibleLogicalRange(r0);
       chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r) ts.setVisibleLogicalRange(r); });
     }
+    // RS so VNINDEX: nến 3 ngày / tuần lấy phiên cuối trong nến, nến giờ lấy nến đầu ngày; xanh = trên nét đứt, đỏ = dưới
+    let sub3: IChartApi | null = null;
+    if (rs && showRs && box4.current) {
+      sub3 = createChart(box4.current, {
+        autoSize: true,
+        layout: { background: { type: ColorType.Solid, color: surface }, textColor: muted, fontFamily: css("--font") },
+        grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+        crosshair: { mode: CrosshairMode.Normal },
+        rightPriceScale: { borderColor: grid, minimumWidth: 70, scaleMargins: { top: 0.1, bottom: 0.08 } },
+        timeScale: { borderColor: grid, visible: false },
+        handleScroll: false, handleScale: false,
+        localization: { priceFormatter: (p: number) => num(p, 0) },
+      });
+      const last = new Map(view.D.rows.map((r, i) => [k(r.d), i])), iOf = (r: Ohlcv) => last.get(r.d) ?? -1;
+      const base = { priceLineVisible: false, crosshairMarkerVisible: false };
+      sub3.addLineSeries({ ...base, color: muted, lineWidth: 1, lineStyle: LineStyle.Dashed })
+        .setData(rows.map((r) => { const h = rs.hi[iOf(r)]; return h == null ? { time: T(r.d) } : { time: T(r.d), value: h * RS_OK }; }));
+      sub3.addLineSeries({ ...base, color: muted, lineWidth: 2 }).setData(rows.map((r) => {
+        const v = rs.v[iOf(r)], h = rs.hi[iOf(r)];
+        return v == null ? { time: T(r.d) } : { time: T(r.d), value: v, color: h == null ? muted : v >= h * RS_OK ? up : down };
+      }));
+      const ts = sub3.timeScale(), r0 = chart.timeScale().getVisibleLogicalRange();
+      if (r0) ts.setVisibleLogicalRange(r0);
+      chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r) ts.setVisibleLogicalRange(r); });
+    }
     setChartVer((v) => v + 1);
-    return () => { sub?.remove(); sub2?.remove(); chart.remove(); chartRef.current = null; candleRef.current = null; setTip(null); setVtip(null); };
-  }, [view, tf, analysis, unit, sel?.from, sel?.to, sc, showSc, showInd, showIchi, showMcdx, showAuto]);
+    return () => { sub?.remove(); sub2?.remove(); sub3?.remove(); chart.remove(); chartRef.current = null; candleRef.current = null; setTip(null); setVtip(null); };
+  }, [view, tf, analysis, unit, sel?.from, sel?.to, sc, showSc, showInd, showIchi, showMcdx, showAuto, showMa, rs, showRs]);
 
   return (
     <>
@@ -700,6 +754,12 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
         <button className={`btn${showIchi ? " primary" : ""}`} onClick={toggleIchi}
           title="Ichimoku 9-26-52: mây xanh/đỏ (Senkou A/B, dời trước 26 nến), Tenkan xanh dương, Kijun hồng, Chikou xám">
           {showIchi ? "✓ Ichimoku" : "Ichimoku"}</button>
+        <button className={`btn${showMa ? " primary" : ""}`} onClick={toggleMa}
+          title="Trung bình giá đóng cửa: MA20 xanh dương, MA50 cam, MA200 hồng (theo số nến của khung đang xem)">
+          {showMa ? "✓ MA" : "MA"}</button>
+        {rs && <button className={`btn${showRs ? " primary" : ""}`} onClick={toggleRs}
+          title="Mã khỏe hay yếu hơn thị trường: giá mã chia cho VNINDEX. Khác với RSI (chỉ tính từ giá của chính mã).">
+          {showRs ? "✓ RS so VNINDEX" : "RS so VNINDEX"}</button>}
         <button className={`btn${showInd ? " primary" : ""}`} onClick={toggleInd}
           title="RSI 14 (tím, vạch 70/30) và MACD 12-26-9 (xanh = MACD, cam = tín hiệu, cột = chênh lệch)">
           {showInd ? "✓ RSI/MACD" : "RSI/MACD"}</button>
@@ -808,6 +868,7 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
             Mục tiêu bứt = cạnh trên + độ cao kênh. Kế hoạch giao dịch: bấm &quot;Phân tích Wyckoff khoảng này&quot;.</div>
         </div>;
       })()}
+      {rs && showRs && <RsPanel box={box4} rs={rs} light={light} />}
       {showInd && <div ref={box2} style={{ width: "100%", height: 220, marginTop: 4 }} />}
       {showMcdx && <McdxPanel box={box3} closes={view[tf].rows.map((r) => r.c)} />}
       {sc && showSc && <p className="muted" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
@@ -822,6 +883,32 @@ export default function WyckoffChart({ sym, data, analysis, unit, sel, onRange, 
           {stats.ci_lo <= 0 && stats.ci_hi >= 0 ? ", chưa chắc có lợi thế" : ""}) · giữ TB {num(stats.avg_days)} phiên
         </> : <>Chưa có thống kê lịch sử cho loại kế hoạch này (chạy <code>app.backtest</code>).</>}
       </p>}
+    </>
+  );
+}
+
+/** Khung RS so VNINDEX + đọc nhanh tại phiên đang xem: khỏe / yếu hơn thị trường × KL 10 phiên cạn / còn lớn so với 60 phiên. */
+function RsPanel({ box, rs, light }: { box: React.RefObject<HTMLDivElement | null>; rs: Rs; light?: string | null }) {
+  const strong = rs.now >= RS_OK * 100, calm = rs.dry != null && rs.dry < 1;
+  const [tone, hint]: [keyof typeof TONE_COLOR, string] = light === "red"
+    ? ["info", "Đèn thị trường đỏ: lúc này mã khỏe cũng không hơn mã yếu. Chưa mua mới, chờ đèn vàng hoặc xanh rồi xem lại."]
+    : strong ? calm ? ["good", "Nhóm tốt nhất trong lịch sử. Vẫn chờ điểm mua của kế hoạch."] : ["info", "Chờ nhịp lùi có KL cạn."]
+    : calm ? ["warn", "Ít người bán nhưng tiền chưa chọn mã này. Chờ đường RS lên lại trên nét đứt."]
+    : ["bad", "Kém hơn trung bình trong lịch sử, nên tránh."];
+  return (
+    <>
+      <div ref={box} style={{ width: "100%", height: 150, marginTop: 4 }} />
+      <p style={{ margin: "6px 0 0" }}>
+        <span className="pill" style={{ background: "transparent", border: `1px solid ${TONE_COLOR[tone]}`, color: TONE_COLOR[tone] }}>
+          {strong ? "Khỏe" : "Yếu"} hơn thị trường, {calm ? "cung cạn" : "KL còn lớn"}</span> <span style={{ fontSize: 13.5 }}>{hint}</span></p>
+      <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
+        <b>RS so VNINDEX</b> (giá mã ÷ VNINDEX) · phiên {fullDate(rs.d)}: bằng <b>{num(rs.now, 1)}%</b> đỉnh 120 phiên
+        {rs.now < 100 && <> (đỉnh {fullDate(rs.peak)}, từ đó mã kém VNINDEX {num(100 - rs.now, 1)}%)</>}
+        {rs.dry != null && <> · KL 10 phiên = <b>{num(rs.dry, 2)}</b> lần KL 60 phiên (dưới 1 = cung cạn)</>}.
+        {" "}Đường đi lên = tăng mạnh hơn hoặc giảm ít hơn VNINDEX; xanh = trên nét đứt (90% đỉnh 120 phiên), đỏ = dưới.
+        Đo 2019–2026 lúc đèn vàng hoặc xanh: sau 60 phiên, mã khỏe + cung cạn hơn trung bình các mã khoảng 3–4 điểm %, mã yếu
+        thì kém hơn; lúc đèn đỏ mã khỏe không hơn. Để chọn mã, không phải tín hiệu mua.
+      </p>
     </>
   );
 }

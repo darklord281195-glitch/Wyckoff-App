@@ -2,8 +2,9 @@
 1. Cảnh báo giá: mã đang giữ chạm cắt lỗ / mục tiêu, mã watchlist vào vùng mua (mốc từ lần quét cuối ngày gần nhất).
    Luật bán vẫn theo giá ĐÓNG CỬA, tin nhắn chỉ là "chú ý".
 2. Tự mua thử nghiệm 14h10–14h29 (auto_buy): quét mọi mã đủ thanh khoản, phân tích lại với nến hôm nay; mã đạt
-   đúng "Kịch bản mua đẹp" (good_setup) thì ghi vào sổ lệnh thử nghiệm (core/paper.py) và báo Telegram. Sổ này tự
-   bán theo luật để đo điểm mua nào đúng / sai, không phải lệnh thật và không đụng Danh mục.
+   đúng "Kịch bản mua đẹp" (good_setup) thì ghi vào sổ lệnh thử nghiệm (core/paper.py), báo Telegram và reo chuông
+   trên web (/api/bell); mã sổ đang giữ thì chỉ báo, không mua thêm. Sổ này tự bán theo luật để đo điểm mua nào
+   đúng / sai, không phải lệnh thật và không đụng Danh mục.
 Mỗi cảnh báo / mỗi mã mua tối đa 1 lần/ngày.
 
   .venv\\Scripts\\python -m app.intraday --dry-run          # kiểm tra 1 lần, chỉ in
@@ -16,11 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 from .config import MIN_LIQ_BIL
 from .db import connect
 from .fmt import price as _p, num, pct
-from .core.data import fetch_remote, get_ohlcv, fetch_trades
+from .core.data import adj_factor, fetch_remote, get_ohlcv, fetch_trades
 from .core.positions import simulate
 from .core.wyckoff import analyse, trim
 from .core.market import traffic_light
-from .core.plan import BUY_KINDS, LPS_HOLD
+from .core.plan import BUY_KINDS, LPS_HOLD, rr_at, scaled
 from .core.costs import slip_for
 from .core import mcdx
 from .core import paper
@@ -87,8 +88,11 @@ def checklist(plan: dict | None, R: list[dict], res: float | None = None, full_d
         f"giá {_p(b['c'])} · vùng {_p(lo)}–{_p(hi)}" + (" · đã vượt cận trên: không mua đuổi" if b["c"] > hi else
                                                      " · chưa về tới vùng" if b["c"] < lo else ""),
         f"giá {_p(b['c'])} ngoài vùng mua {_p(lo)}–{_p(hi)}")
-    rr = p.get("rr") or 0
-    add("rr", "Lời/lỗ ≥ 2", rr >= 2, f"lời/lỗ {num(rr, 1)}", f"lời/lỗ {num(rr, 1)} < 2")
+    rr = rr_at(p, b["c"])
+    if rr is None:
+        add("rr", "Lời/lỗ ≥ 2", False, "chưa tính được", "giá đã dưới cắt lỗ hoặc kế hoạch chưa có mục tiêu")
+    else:
+        add("rr", "Lời/lỗ ≥ 2", rr >= 2, f"lời/lỗ {num(rr, 1)} nếu mua ở {_p(b['c'])}", f"lời/lỗ {num(rr, 1)} < 2")
     rng = b["h"] - b["l"]
     # nến không biên độ: đứng giá trần (tăng) thì coi là đỉnh phiên, đứng giá sàn (giảm, sàn trắng) là đáy phiên
     pos = (b["c"] - b["l"]) / rng if rng > 0 else (1.0 if b["c"] >= y["c"] else 0.0)
@@ -172,7 +176,7 @@ def good_setup(plan: dict | None, R: list[dict], res: float | None = None) -> tu
         return False, bad["why"]
     v20 = sum(x["v"] for x in R[-21:-1]) / 20
     vx = R[-1]["v"] / v20 if v20 else 9
-    return True, f"{plan['kind']} · KL x{num(vx, 1)} · lời/lỗ {num(plan['rr'], 1)}"
+    return True, f"{plan['kind']} · KL x{num(vx, 1)} · lời/lỗ {num(rr_at(plan, R[-1]['c']), 1)}"
 
 
 def verdict(items: list[dict], light: str | None, price: float, plan: dict | None) -> tuple[str, str]:
@@ -216,16 +220,16 @@ def live_check(conn, sym: str, fetch=fetch_remote, now: dt.datetime | None = Non
     phân tích lại như auto_buy, rồi checklist + kết luận. Lỗi mạng -> RuntimeError."""
     now = now or dt.datetime.now(VN)
     sym = sym.upper()
-    bar, ibar = fetch(sym, 7), fetch(INDEX, 7)
-    if not bar or not ibar:
+    bars, ibars = fetch(sym, 7), fetch(INDEX, 7)
+    if not bars or not ibars:
         raise RuntimeError(f"{sym}: chưa lấy được nến hôm nay")
-    bar, ibar = bar[-1], ibar[-1]
+    bar = bars[-1]
     row = conn.execute("SELECT data FROM scan_results WHERE sym=? AND date<=? ORDER BY date DESC LIMIT 1",
                        (INDEX, bar["d"])).fetchone()
     breadth = (json.loads(row[0]) or {}).get("breadth") if row else None
-    IDX = trim(_with_today(conn, INDEX, ibar, 600))
+    IDX = trim(_with_today(conn, INDEX, ibars, 600))
     light = traffic_light(analyse(IDX), breadth)["light"]
-    R = _with_today(conn, sym, bar)
+    R = _with_today(conn, sym, bars)
     if len(R) < 120:
         raise RuntimeError(f"{sym}: chưa đủ dữ liệu lịch sử")
     a = analyse(trim(R), IDX, (listing(conn).get(sym) or {}).get("floor") or "UPCOM") or {}
@@ -245,26 +249,31 @@ def live_check(conn, sym: str, fetch=fetch_remote, now: dt.datetime | None = Non
             if live and not AUTO[0] <= t <= AUTO[1] else
             "Đúng giờ đặt lệnh: đặt LO 14h15–14h29; giá ATC có thể khác lúc này." if live else
             f"Phiên {bar['d'][8:]}/{bar['d'][5:7]} đã đóng: kết quả theo giá đóng cửa, để chuẩn bị cho phiên tới.")
+    note = f"{note} {paper.history_line(conn)}".rstrip()
     return dict(sym=sym, at=f"{now:%H:%M}", d=bar["d"], live=live, price=bar["c"],
                 chg=round((bar["c"] / R[-2]["c"] - 1) * 100, 2) if len(R) > 1 and R[-2]["c"] else None,
                 light=light, kind=p.get("kind"), entry_lo=p.get("entry_lo"), entry_hi=p.get("entry_hi"), stop=p.get("stop"),
-                rr=p.get("rr"), t1=(p.get("targets") or [{}])[0].get("price"), items=items, verdict=code, text=text, note=note)
+                rr=rr_at(p, bar["c"]), t1=(p.get("targets") or [{}])[0].get("price"), items=items, verdict=code, text=text, note=note)
 
 
 def _today_bars(syms, today, fetch, workers=6):
-    """{mã: nến hôm nay} tải song song; mã lỗi mạng / chưa có nến hôm nay thì bỏ qua."""
+    """{mã: nến 7 ngày gần nhất, cuối là hôm nay} tải song song; mã lỗi mạng / chưa có nến hôm nay thì bỏ qua."""
     def job(s):
         try:
             bars = fetch(s, 7)
         except Exception:
             return s, None
-        return s, bars[-1] if bars and bars[-1]["d"] == today else None
+        return s, bars if bars and bars[-1]["d"] == today else None
     with ThreadPoolExecutor(max_workers=workers) as ex:
         return {s: b for s, b in ex.map(job, syms) if b}
 
 
-def _with_today(conn, sym, bar, days=500):
-    return [x for x in get_ohlcv(conn, sym, days, refresh=False) if x["d"] < bar["d"]] + [bar]
+def _with_today(conn, sym, bars, days=500):
+    """Lịch sử trong DB + nến hôm nay (bars[-1]). Ngày GDKHQ nguồn đã điều chỉnh giá các phiên trước còn DB đợi lần quét 15h30:
+    đưa lịch sử về cùng thang giá với hôm nay."""
+    H = [x for x in get_ohlcv(conn, sym, days, refresh=False) if x["d"] < bars[-1]["d"]]
+    k = adj_factor(bars, H[-1] if H else None)
+    return (H if k == 1 else [dict(x, **{f: x[f] * k for f in "ohlc"}) for x in H]) + [bars[-1]]
 
 
 def _tape(sym, trades):
@@ -278,20 +287,20 @@ def _tape(sym, trades):
 
 def auto_buy(conn, dry_run=False, log=print, fetch=fetch_remote, now=None, trades=fetch_trades):
     """Quét mọi mã đủ thanh khoản với nến hôm nay; mã đạt good_setup thì ghi vào sổ lệnh thử nghiệm (core/paper)
-    ở giá lúc kiểm tra và báo. Không đụng Danh mục thật. Trả các dòng đã báo."""
+    ở giá lúc kiểm tra và báo (📒); mã sổ đang giữ thì chỉ báo (🔔). Không đụng Danh mục thật. Trả các dòng đã báo."""
     now = now or dt.datetime.now(VN)
     today = now.date().isoformat()
     last = conn.execute("SELECT max(date) FROM scan_results WHERE date<?", (today,)).fetchone()[0]
     if not last:
         return []
-    held = paper.open_syms(conn)              # mã đang có lệnh thử nghiệm chưa bán hết: không mua chồng
-    done = {r[0] for r in conn.execute("SELECT sym FROM paper_trades WHERE d=?", (today,))}
+    held = paper.open_syms(conn)              # mã đang có lệnh thử nghiệm chưa bán hết: vẫn báo, không mua chồng
+    done = {r[0] for r in conn.execute("SELECT sym FROM intraday_alerts WHERE date=? AND kind='buy'", (today,))}
     idx_prev, cands, liq = None, [], {}
     for sym, data in conn.execute("SELECT sym, data FROM scan_results WHERE date=?", (last,)).fetchall():
         d = json.loads(data)
         if sym == INDEX:
             idx_prev = d
-        elif d and (d.get("liq") or 0) >= MIN_LIQ_BIL and sym not in held and sym not in done:
+        elif d and (d.get("liq") or 0) >= MIN_LIQ_BIL and sym not in done:
             cands.append(sym); liq[sym] = d["liq"]
     bars = _today_bars(cands + [INDEX], today, fetch)
     if INDEX not in bars:
@@ -315,29 +324,32 @@ def auto_buy(conn, dry_run=False, log=print, fetch=fetch_remote, now=None, trade
         p = (a or {}).get("plan")
         ok, why = good_setup(p, R, ((a or {}).get("range") or {}).get("res"))
         if ok:
-            hits.append((s, bars[s], p, why))
+            hits.append((s, R, p, why))
     if not hits:
         return []
     at = f"{now:%H:%M}"
     rows, lines = [], []
-    for sym, b, p, why in sorted(hits, key=lambda h: -(h[2].get("rr") or 0)):
+    for sym, R, p, why in sorted(hits, key=lambda h: -rr_at(h[2], h[1][-1]["c"])):
+        b = R[-1]
         rng = b["h"] - b["l"]
-        v20 = sum(x["v"] for x in _with_today(conn, sym, b)[-21:-1]) / 20
+        v20 = sum(x["v"] for x in R[-21:-1]) / 20
         rows.append(dict(d=today, at=at, sym=sym, kind=p["kind"], entry_px=b["c"], stop=p["stop"],
-                         targets=[t["price"] for t in p.get("targets", [])], light=light, rr=p["rr"],
+                         targets=[t["price"] for t in p.get("targets", [])], light=light, rr=rr_at(p, b["c"]),
                          vx=round(b["v"] / v20, 2) if v20 else None,
                          close_pos=round((b["c"] - b["l"]) / rng, 2) if rng > 0 else 1.0, why=why, plan=p,
                          slip=slip_for(b["c"], liq.get(sym), (lst.get(sym) or {}).get("floor")), tape=_tape(sym, trades)))
-        lines.append(f"📒 {sym} {_p(b['c'])} · {why} · vùng {_p(p['entry_lo'])}–{_p(p['entry_hi'])} · "
+        lines.append(f"{'🔔' if sym in held else '📒'} {sym} {_p(b['c'])} · {why} · vùng {_p(p['entry_lo'])}–{_p(p['entry_hi'])} · "
                      f"cắt lỗ {_p(p['stop'])} ({pct((p['stop'] / b['c'] - 1) * 100)})"
                      + (f" · T1 {_p(p['targets'][0]['price'])}" if p.get("targets") else "")
-                     + f" · đèn {LIGHT_VN.get(light, '?')}")
+                     + (" · sổ thử nghiệm đang giữ" if sym in held else "")
+                     + f" · đèn {LIGHT_VN.get(light, '?')}")          # đèn luôn ở cuối: chuông trên web lấy ra làm tiêu đề
     if not dry_run:
-        paper.record(conn, rows)
+        paper.record(conn, [r for r in rows if r["sym"] not in held])
         conn.executemany("INSERT OR IGNORE INTO intraday_alerts(date, sym, kind, text, at) VALUES (?,?,?,?,?)",
                          [(today, r["sym"], "buy", t, at) for r, t in zip(rows, lines)])
         conn.commit()
-    msg = f"📒 Sổ thử nghiệm {at} – app tự mua (không phải lệnh thật), sẽ tự bán theo luật:\n" + "\n".join(lines)
+    msg = "\n".join([f"🔔 Đạt kịch bản mua đẹp lúc {at} (📒 = app mua thử vào sổ, sẽ tự bán theo luật; không phải lệnh thật):", *lines,
+                     paper.history_line(conn)]).rstrip()
     log(msg)
     if not dry_run and notify.enabled():
         notify.send_text(msg)
@@ -394,14 +406,15 @@ def run_once(conn, dry_run=False, log=print):
                 past = [b for b in hist if p["entry_d"] <= b["d"] < today]
                 if not past:                      # mua ngay hôm nay: chưa có gì để tính lại, dùng mốc gốc
                     alerts += check(bar, stop=p["stop"], target=(p["targets"] or [None])[0]); continue
-                st = simulate(p["entry_px"], p["stop"], p["targets"], past)
+                st, k = simulate(p["entry_px"], p["stop"], p["targets"], past), adj_factor(bars, past[-1])
                 if st["open"]:
-                    alerts += check(bar, stop=st["stop"], target=st["next"])
+                    alerts += check(bar, stop=st["stop"] * k, target=st["next"] and st["next"] * k)
         else:
             row = conn.execute("SELECT data FROM scan_results WHERE sym=? ORDER BY date DESC LIMIT 1", (s,)).fetchone()
-            plan = row and json.loads(row[0]).get("plan")
+            data = json.loads(row[0]) if row else {}
+            plan = data.get("plan")
             if plan and plan.get("entry_lo"):            # "Không vào" / "Chờ (Pha B)" chưa có vùng mua
-                alerts += check(bar, plan=plan)
+                alerts += check(bar, plan=scaled(plan, adj_factor(bars, data)))
         for kind, text in dict(alerts).items():    # nhiều lệnh cùng mã: mỗi loại 1 dòng
             icon = {"stop": "⛔", "target": "💰", "zone": "🎯"}[kind]
             line = f"{icon} {s} {_p(bar['c'])} · {text}"

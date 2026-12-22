@@ -22,7 +22,7 @@ from .config import LOG_DIR, MIN_LIQ_BIL
 from .db import connect
 from .core.data import get_ohlcv
 from .core.wyckoff import analyse
-from .core.plan import BUY_KINDS
+from .core.plan import BUY_KINDS, rr_at
 from .core.positions import simulate
 from .core import limits, corpact
 from .core.costs import slip_for, net_r
@@ -120,7 +120,7 @@ def trades_for(sym, R, cands, ignore=(), require=(), slip=None, floor=None) -> l
         gross = sum(z["frac"] * z["px"] for z in s["exits"]) + s["left"] * R[e]["c"]
         sl = slip if slip is not None else slip_for(px, _liq(R, i), floor)
         r_net, ret = net_r(px, p["stop"], gross, sl)
-        trades.append(dict(sym=sym, kind=p["kind"], sig_d=D[i], entry=px, stop=p["stop"], rr=p.get("rr") or 0,
+        trades.append(dict(sym=sym, kind=p["kind"], sig_d=D[i], entry=px, stop=p["stop"], rr=rr_at(p, px) or 0,
                            vx=c["vx"], close_pos=c["close_pos"], mcdx=c["mcdx"],
                            ready=(p.get("ready") or {}).get("score"), scan=c.get("scan"), exit_d=D[e],
                            why="đang giữ" if s["open"] else s["exits"][-1]["why"], hit=s["hit"], days=e - i,
@@ -177,6 +177,8 @@ def verdict(full: dict, var: dict, name: str = "") -> str:
     better, worse = all(x > 0 for x in d), all(x < 0 for x in d)
     if not (better or worse):
         return "chưa rõ: hai giai đoạn khác chiều"
+    if better and any(var[p]["avg_r"] <= 0 for p in BT_PERIODS):      # đỡ lỗ hơn vẫn là lỗ: không đề xuất áp dụng
+        return "tốt hơn Đủ luật ở cả hai giai đoạn nhưng vẫn có giai đoạn lỗ: chưa áp dụng"
     first = name.split()[0].rstrip(":") if name else ""               # "Bỏ: ..." -> "Bỏ"
     meaning = MEANING.get(first, ("", ""))[0 if better else 1]
     return f"{'tốt' if better else 'kém'} hơn Đủ luật ở cả hai giai đoạn" + (f": {meaning}" if meaning else "")

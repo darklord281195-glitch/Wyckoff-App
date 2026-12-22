@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { errText } from "./PreBuyCheck";
-import { api, fullDate, num, price, type BtCell, type Paper, type PaperReview, type PaperStats } from "@/lib/api";
+import { api, fullDate, num, paid, price, type BtCell, type Paper, type PaperReview, type PaperStats } from "@/lib/api";
 
 const r = (x: number | null | undefined) => (x == null ? "–" : (x > 0 ? "+" : "") + num(x, 2) + "R");
 const cls = (x: number | null | undefined) => (x == null ? "muted" : x >= 0 ? "up" : "down");
@@ -143,7 +143,7 @@ export default function PaperCard() {
                   <tr key={x.id}>
                     <td><Link href={`/symbol/${x.sym}`}><b>{x.sym}</b></Link> <span className="muted" style={{ fontSize: 11.5 }}>{x.kind ?? ""}</span></td>
                     <td className="n">{fullDate(x.d)} <span className="muted">{x.at}</span></td>
-                    <td className="n">{price(x.entry_px)}</td>
+                    <td className="n">{price(x.entry_px)}<span className="muted" style={{ fontSize: 11.5 }}>{paid(x.entry_px, x.adj)}</span></td>
                     <td className="n" title={x.R_close != null ? `Nếu mua ở giá đóng cửa: ${r(x.R_close)}` : undefined}>
                       {x.atc == null ? "–" : price(x.atc)}{x.atc_gap != null && x.atc_gap !== 0 &&
                         <span className={cls(x.atc_gap)} style={{ fontSize: 11.5 }}> {x.atc_gap > 0 ? "+" : ""}{num(x.atc_gap, 1)}%</span>}</td>

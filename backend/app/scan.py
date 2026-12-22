@@ -22,7 +22,7 @@ from . import notify, charts, backup
 from .core import risk as risk_mod
 from .core import sectors as sectors_mod
 from .core import fundamentals as fund
-from .core import paper
+from .core import paper, topbook
 from .core import fundwatch
 from .core import mcdx
 from .core import rank as rank_mod
@@ -37,6 +37,7 @@ def setup_log():
     f = LOG_DIR / f"scan-{dt.date.today():%Y%m%d}.log"
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(f, encoding="utf-8"), logging.StreamHandler(sys.stdout)])
+    logging.getLogger("httpx").setLevel(logging.WARNING)      # mức INFO ghi cả địa chỉ Telegram có token vào file log
     return logging.getLogger("scan")
 
 
@@ -55,6 +56,7 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
         refresh, dry_run, photos = False, True, False
     if refresh:
         data_mod.FALLBACK_USED.clear()            # mã phải lấy giá từ nguồn dự phòng trong lần quét này
+        data_mod.RESCALED.clear()                 # mã đang giữ được quy đổi giá vì cổ tức / chia cổ phiếu
     IDX = _upto(get_ohlcv(conn, INDEX, 4000 if at else 600, refresh=refresh), at)
     if not IDX or (at and IDX[-1]["d"] != at):
         raise ValueError(f"Phiên {at} không có nến VNINDEX (không phải ngày giao dịch hoặc chưa có dữ liệu)")
@@ -80,13 +82,6 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
                 log.warning("Không tải được sự kiện chia cổ phiếu của %d mã", len(err))
         except Exception as e:
             log.warning("Không cập nhật được sự kiện chia cổ phiếu (%s)", e)
-    held = {}                                     # lệnh đang giữ theo mã
-    if at:     # phiên cũ: lệnh đã mua tới phiên đó và chưa bán hết trước phiên đó
-        held_q = ("SELECT * FROM positions WHERE entry_d<=? AND (exit_d IS NULL OR exit_d>?)", (scan_date, scan_date))
-    else:
-        held_q = ("SELECT * FROM positions WHERE status='open'", ())
-    for p in conn.execute(*held_q):
-        held.setdefault(p["sym"], []).append(dict(p, targets=json.loads(p["targets"] or "[]")))
     syms = symbols or universe(conn, groups)
     results, all_sigs, errors = {}, [], []
     if refresh:
@@ -121,6 +116,13 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
                      len(liquid), fund.REFRESH_DAYS, time.time() - t0, len(f_err))
         except Exception as e:
             log.warning("Không tải được BCTC: %s", e)
+    held = {}                                     # lệnh đang giữ theo mã; đọc sau khi tải giá vì lúc đó giá vốn có thể được quy đổi
+    if at:     # phiên cũ: lệnh đã mua tới phiên đó và chưa bán hết trước phiên đó
+        held_q = ("SELECT * FROM positions WHERE entry_d<=? AND (exit_d IS NULL OR exit_d>?)", (scan_date, scan_date))
+    else:
+        held_q = ("SELECT * FROM positions WHERE status='open'", ())
+    for p in conn.execute(*held_q):
+        held.setdefault(p["sym"], []).append(dict(p, targets=json.loads(p["targets"] or "[]")))
     skipped = 0
     for i, s in enumerate(syms, 1):
         try:
@@ -138,7 +140,7 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
             conn.execute("INSERT OR REPLACE INTO scan_results(date,sym,stage,data) VALUES (?,?,?,?)",
                          (scan_date, s, r["tag"], json.dumps(r, ensure_ascii=False)))
             conn.execute("DELETE FROM signals WHERE date=? AND sym=?", (scan_date, s))   # quét lại cùng ngày
-            xs = sig.build(s, r, prev, s in wl)
+            xs = sig.build(s, r, prev, s in wl, data_mod.adj_factor(R, prev))
             if s in held:      # R chỉ có ~420 ngày, lệnh có thể mua sớm hơn -> lấy đủ lịch sử
                 xs += sig.position_alerts(s, held[s], [b for b in get_ohlcv(conn, s, 4000, refresh=False) if b["d"] <= scan_date], r.get("rs20"),
                                           (lst.get(s) or {}).get("floor") or "UPCOM")
@@ -188,6 +190,10 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
         log.warning("VNDirect lỗi: %d mã lấy giá từ nguồn dự phòng DNSE: %s", len(fb), ", ".join(fb))
         msg += (f"\n\n⚠️ VNDirect lỗi: {len(fb)} mã lấy giá từ nguồn dự phòng (DNSE): {', '.join(fb[:10])}"
                 + ("…" if len(fb) > 10 else ""))
+    if refresh and data_mod.RESCALED:
+        msg += ("\n\n🔁 Cổ tức / chia cổ phiếu ở mã đang giữ: " + ", ".join(f"{s} (giá ×{fmt.num(k, 3)})" for s, k in sorted(data_mod.RESCALED.items()))
+                + ". Giá vốn, cắt lỗ, mục tiêu trong Danh mục đã quy đổi theo giá mới. Số cp giữ nguyên: nếu được chia thêm "
+                  "cổ phiếu thì số cp thật của bạn nhiều hơn trong app.")
     if not at:                    # sổ lệnh thử nghiệm (app tự mua 14h10): luật bán làm gì hôm nay
         try:
             ev = paper.events_on(conn, scan_date)
@@ -195,6 +201,13 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
                 msg += "\n\n📒 Sổ thử nghiệm (tự bán theo luật):\n" + "\n".join("  " + x for x in ev)
         except Exception as e:
             log.warning("Không tính được sổ thử nghiệm: %s", e)
+    if not at and top10:          # sổ giấy theo Top 10: việc phiên tới (cần thứ hạng vừa lưu ở trên)
+        try:
+            tb = topbook.message(conn, scan_date)
+            if tb:
+                msg += "\n\n" + tb
+        except Exception as e:
+            log.warning("Không tính được Sổ Top 10: %s", e)
     if not at:                    # mã cơ bản tốt đang nén nền / vừa bùng nổ (để không lỡ nhịp kiểu KLB)
         try:
             fw = fundwatch.evening(conn, scan_date, lambda s: get_ohlcv(conn, s, 500, refresh=False))
@@ -235,7 +248,7 @@ def format_top(top: dict, light: str | None = None) -> list[str]:
     rows = top.get("rows") or []
     if not rows:
         return []
-    out = [f"\n🏆 Top {len(rows)} tiềm năng · 4 điểm vào đẹp (điểm %: cung cạn · biến động thấp · sẵn sàng)"
+    out = [f"\n🏆 Top {len(rows)} tiềm năng (điểm %: cung cạn · biến động thấp · sẵn sàng)"
            + (" (đèn đỏ: chỉ để theo dõi)" if light == "red" else "") + ":",
            "  " + " · ".join(f"{x['sym']} {x['total']}" + (" 🆕" if x.get("new") else "") for x in rows)]
     if top.get("dropped"):

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, fullDate, num, price, type Journal } from "@/lib/api";
+import { api, fullDate, num, paid, price, type Journal } from "@/lib/api";
 
 const r = (x: number | null | undefined) => (x == null ? "–" : (x > 0 ? "+" : "") + num(x, 2) + "R");
 const cls = (x: number | null | undefined) => (x == null ? "muted" : x >= 0 ? "up" : "down");
@@ -42,7 +42,7 @@ export default function JournalCard({ reload }: { reload: number }) {
                 <tr key={x.id}>
                   <td><Link href={`/symbol/${x.sym}`}><b>{x.sym}</b></Link> <span className="muted" style={{ fontSize: 11.5 }}>{x.kind ?? ""}</span></td>
                   <td className="n">{fullDate(x.entry_d)}</td>
-                  <td className="n">{price(x.entry_px)}</td>
+                  <td className="n">{price(x.entry_px)}<span className="muted" style={{ fontSize: 11.5 }}>{paid(x.entry_px, x.adj)}</span></td>
                   <td className="n down">{price(x.stop0)}</td>
                   <td>{x.status === "open" ? "đang mở" : `đã bán ${x.last_sale ? fullDate(x.last_sale) : ""}`}</td>
                   <td className={`n ${cls(x.r_real)}`}>{r(x.r_real)}</td>
@@ -60,7 +60,7 @@ export default function JournalCard({ reload }: { reload: number }) {
           return (
             <div key={x.id} style={{ border: "1px solid var(--grid)", borderRadius: 8, padding: "10px 12px", display: "grid", gap: 8 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <span><Link href={`/symbol/${x.sym}`}><b>{x.sym}</b></Link> <span className="muted">· mua {fullDate(x.entry_d)} giá {price(x.entry_px)}
+                <span><Link href={`/symbol/${x.sym}`}><b>{x.sym}</b></Link> <span className="muted">· mua {fullDate(x.entry_d)} giá {price(x.entry_px)}{paid(x.entry_px, x.adj)}
                   {x.status === "open" ? " · đang mở" : x.last_sale ? ` · bán ${fullDate(x.last_sale)}` : ""}</span></span>
                 <span>Kết quả <b className={cls(x.r_real)}>{r(x.r_real)}</b>
                   <span className="muted"> · theo luật {r(x.r_rule)}{x.rule_done ? "" : "*"}</span></span>

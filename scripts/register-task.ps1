@@ -14,7 +14,9 @@ Write-Host "Da dang ky task 'Wyckoff Scanner' (15:30, thu 2-6)."
 $bat2 = Join-Path $PSScriptRoot "intraday.bat"
 $action2 = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$bat2`" --loop --only-auto"
 $trigger2 = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 2:05PM
-$settings2 = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 40) -RunOnlyIfNetworkAvailable
+# 2 tham so ...Batteries: mac dinh Windows khong chay task khi dung pin va dung task khi rut sac (22/12/2026 bi ngat luc 14:28)
+$settings2 = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 40) -RunOnlyIfNetworkAvailable `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "Wyckoff Intraday" -Action $action2 -Trigger $trigger2 -Settings $settings2 `
     -Description "Tu mua thu nghiem 14h10-14h29 (so lenh thu nghiem)" -Force | Out-Null
 Write-Host "Da dang ky task 'Wyckoff Intraday' (14:05-14:29, thu 2-6)."

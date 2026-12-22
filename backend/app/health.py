@@ -180,6 +180,17 @@ def status(conn, now: dt.datetime | None = None, tasks=windows_tasks) -> dict:
     return dict(at=now.isoformat(timespec="minutes"), expected=exp, level=worst, checks=checks)
 
 
+def bell_state(conn, now: dt.datetime | None = None) -> dict:
+    """Chuông mua đẹp có đang quét không. scanned: giờ lượt auto_buy gần nhất hôm nay đã xong (None = chưa quét).
+    off: ngày thường từ 14h20 mà 10 phút cuối của giờ quét không có lượt nào xong (task không chạy hoặc bị đóng sớm)."""
+    now = now or now_vn()
+    run = conn.execute("SELECT max(finished) FROM job_runs WHERE job='auto_buy' AND status='ok' AND started>=?",
+                       (now.date().isoformat(),)).fetchone()[0]
+    due = min(now, now.replace(hour=14, minute=30)) - dt.timedelta(minutes=10)
+    return dict(scanned=run and run[11:16],
+                off=now.weekday() < 5 and now.time() >= dt.time(14, 20) and (run or "") < due.isoformat())
+
+
 def notify_errors(conn, st: dict, now: dt.datetime | None = None) -> bool:
     """Có mục lỗi thì gửi Telegram, tối đa 1 lần/ngày (khóa 'health_notified' trong bảng settings). Trả đã gửi chưa."""
     errs = [c for c in st["checks"] if c["level"] == "error"]

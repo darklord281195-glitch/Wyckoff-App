@@ -26,6 +26,7 @@ from . import mcdx as mcdx_mod
 from .foreign import net_sum
 from . import corpact
 from .indicators import rsi, macd, ichimoku
+from .plan import main_target
 from .proprietary import prop_net
 
 # Điểm xếp hạng: nhóm bị loại (kiểm chứng 2019–2026: kém TB thị trường ở cả hai giai đoạn) và 3 thành phần (khóa, nhãn,
@@ -67,10 +68,6 @@ def _test_kind(r, p):
     if p.get("kind") == "Spring/Test":
         return next((e["k"] for e in reversed(r.get("events") or []) if e["k"] in ("Spring", "ST")), None)
     return None
-
-
-def main_target(p: dict) -> dict | None:
-    return next((t for t in p.get("targets") or [] if t.get("k") == p.get("main_target")), None)
 
 
 # ---------------------------------------------------------------- Mục 1: Wyckoff
@@ -276,9 +273,10 @@ def pct_scores(raws: list[dict], ref: list[dict] | None = None) -> list[dict]:
 
 # Điểm vào đẹp theo Wyckoff (bộ lọc trên trang Top): khóa -> nhãn
 SETUPS = {"spring": "Spring / chuẩn bị Spring", "near": "Sát trần", "sos": "SOS phá trần", "lps": "D-LPS"}
-# mặc định của công thức mới (trang, tin Telegram, lịch sử): chỉ 4 điểm vào đẹp (người dùng chốt 28/11/2026;
-# kiểm chứng top 10 vượt TB thị trường +0,71% / +0,98% mỗi 20 phiên ở 2019–23 / 2024–26). Công thức cũ: mọi mã có điểm mua.
-DEFAULT_SETUPS = {"new": frozenset(SETUPS), "old": None}
+# mặc định của trang, tin Telegram và lịch sử: mọi mã được xếp (None), cùng danh sách với Sổ Top 10 (người dùng duyệt
+# 22/12/2026, thay mặc định 4 điểm vào chốt 28/11). Giữ 60 phiên, đèn đỏ không mua: mọi mã +18,4%/năm, 4 điểm vào +12,0%
+# (hơn ở 2019–23, ngang nhau ở 2024–26). Công thức cũ: mọi mã có điểm mua.
+DEFAULT_SETUPS = {"new": None, "old": None}
 
 
 def setup_of(r: dict) -> tuple[str | None, str | None]:
@@ -423,12 +421,12 @@ def view(rows: list[dict], formula: str = "new") -> list[dict]:
 # ---------------------------------------------------------------- Lưu mỗi phiên + thay đổi
 def save_daily(conn, d: str, light: str | None = None) -> list[dict]:
     """Chấm phiên d (GT ≥ MIN_LIQ_BIL) và ghi đè snapshot của phiên đó vào rank_daily (chỉ nhóm được xếp; cột w/t/f
-    = phần trăm cung cạn / biến động thấp / sẵn sàng). Trả mọi dòng đã chấm."""
+    = phần trăm cung cạn / biến động thấp / sẵn sàng), kèm màu đèn lúc quét. Trả mọi dòng đã chấm."""
     rows = rank(conn, d, MIN_LIQ_BIL, light)
     conn.execute("DELETE FROM rank_daily WHERE date=?", (d,))
-    conn.executemany("INSERT INTO rank_daily(date,sym,total,w,t,f,eligible,setup,pool) VALUES (?,?,?,?,?,?,?,?,?)",
+    conn.executemany("INSERT INTO rank_daily(date,sym,total,w,t,f,eligible,setup,pool,light) VALUES (?,?,?,?,?,?,?,?,?,?)",
                      [(d, x["sym"], x["total"], round(x["parts"]["dry"]), round(x["parts"]["vol"]),
-                       round(x["parts"]["ready"]), int(x["eligible"]), x["setup"], int(not x["excluded"]))
+                       round(x["parts"]["ready"]), int(x["eligible"]), x["setup"], int(not x["excluded"]), light)
                       for x in rows if x["total"] is not None])
     conn.execute("DELETE FROM rank_daily_ref WHERE date=?", (d,))
     conn.executemany("INSERT INTO rank_daily_ref(date,sym,total,w,t,f,eligible,setup,pool) VALUES (?,?,?,?,?,?,?,?,1)",
@@ -524,7 +522,7 @@ def in_top(conn, d: str, n: int = 10, last: int = 20, formula: str = "new", elig
 
 
 def daily_top(conn, d: str, light: str | None, n: int = 10) -> dict:
-    """Sau lần quét: lưu snapshot phiên d (cả hai công thức), trả top n công thức mới trong 4 điểm vào đẹp (cờ new so với
+    """Sau lần quét: lưu snapshot phiên d (cả hai công thức), trả top n công thức mới (cờ new so với
     phiên trước) + mã rời top; `old` = như vậy cho công thức cũ (chỉ mã có điểm mua); `both` = mã có trong cả hai top n."""
     rows = save_daily(conn, d, light)
     prev = compare_date(conn, d, "prev")
@@ -541,8 +539,12 @@ def daily_top(conn, d: str, light: str | None, n: int = 10) -> dict:
 
 
 def light_at(conn, d: str) -> str | None:
-    """Đèn thị trường của phiên quét d (từ dòng VNINDEX trong scan_results), như api.market."""
+    """Đèn thị trường của phiên quét d: màu đã ghim cùng thứ hạng, để đổi ngưỡng .env hay quét lại vài mã (mất độ rộng)
+    không làm đổi quá khứ của Sổ Top 10. Phiên chưa ghim: tính từ dòng VNINDEX trong scan_results, như api.market."""
     from .market import traffic_light
+    pin = conn.execute("SELECT light FROM rank_daily WHERE date=? AND light IS NOT NULL LIMIT 1", (d,)).fetchone()
+    if pin:
+        return pin[0]
     row = conn.execute("SELECT data FROM scan_results WHERE sym=? AND date=?", (INDEX, d)).fetchone()
     res = json.loads(row[0]) if row else None
     return traffic_light(res, res and res.get("breadth"))["light"] if res else None

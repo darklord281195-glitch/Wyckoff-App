@@ -90,6 +90,8 @@ Không báo mua khi: hôm nay đóng cửa **giá sàn**; mã đang trong vùng 
 
 **KL điều chỉnh theo chia cổ phiếu** (`core/corpact.py`): VNDirect trả giá đã điều chỉnh nhưng KL thì chưa (kiểm tra 99 đợt chia ≥ 20%: KL trung vị sau ngày GDKHQ cao hơn trước 22%, ngày ngẫu nhiên ~0%). App tải sự kiện cổ tức cổ phiếu/thưởng (STOCKDIV, KINDDIV) từ VNDirect mỗi tuần và khi giá điều chỉnh đổi, rồi nhân KL các phiên trước ngày GDKHQ với (1 + tỷ lệ) lúc đọc dữ liệu. KL lưu trong DB vẫn là KL gốc. Phát hành quyền mua chưa tính.
 
+**Giá đã lưu cũng đổi theo cổ tức / chia cổ phiếu** (`core/data.py`, `_rescale`): tới ngày GDKHQ, VNDirect tính lại toàn bộ giá quá khứ. Khi quét 15h30 (hoặc `--backfill`) tải lại giá, app nhân cùng hệ số cho giá vốn, cắt lỗ và mục tiêu trong Danh mục và Sổ lệnh thử nghiệm, nên không báo nhầm thủng cắt lỗ. Trang web ghi kèm giá thật lúc mua; lãi/lỗ (đ) của lần bán trước ngày GDKHQ giữ nguyên. Trước 15h30 của ngày đó, tự mua 14h10, bảng Kiểm tra trước khi mua và cảnh báo trong phiên tự quy đổi lúc tính. Số cp không tự tăng khi được chia cổ phiếu; tin Telegram cuối ngày nhắc nếu là mã đang giữ.
+
 **Đèn VNINDEX** lấy màu thận trọng nhất trong ba cách:
 - xu hướng: đỏ khi dưới MA200 và MA50 < MA200; xanh khi trên MA50 và MA50 > MA200
 - độ rộng (% mã thanh khoản trên MA50): đỏ < 30%, vàng < 50%
@@ -121,12 +123,21 @@ Mỗi cảnh báo gửi tối đa 1 lần/ngày. Đây chỉ là **chú ý**: lu
 
 ### Kiểm tra trước khi mua (thẻ trên trang mã, dùng lúc 14h15–14h29, cả trên điện thoại)
 Thẻ đầu trang mã (khi kế hoạch có vùng mua và đang xem phiên mới nhất). App lấy nến hôm nay đang chạy của mã và VNINDEX, phân tích lại như lúc tự mua thử nghiệm, rồi hiện từng điều kiện của **kịch bản mua đẹp** với ✓ / ✗ / – (không áp dụng):
-- có điểm mua · giá trong vùng mua (vượt cận trên = không mua đuổi) · lời/lỗ ≥ 2 · giá ở nửa trên biên độ phiên · phiên quay đầu (LPS, Backup) · giữ đáy nhịp lùi ≥ 2 phiên (LPS, Backup) · *tham khảo, không chặn:* phiên quay đầu có KL nhích lên so với hôm qua (LPS, Backup) và LPS lùi ≤ 50% nhịp SOS (từ đáy 20 phiên trước SOS lên đỉnh sau SOS); backtest 13/12/2026 không cải thiện / kém hơn nên chỉ hiện để xem · Spring/Test chỉ ở lần test thứ 2 (sau nhịp bật ≥ 5% có phiên KL ≥ TB20) · KL đã khớp < 0,85 lần TB20 (Phá trần: trên trần và KL ≥ 0,85 × 1,5 lần) · đủ 2 phiên lùi liên tiếp KL thấp nếu có phiên bán mạnh chưa cạn cung (trong 10 phiên, không tự hết hạn sau 3 phiên).
+- có điểm mua · giá trong vùng mua (vượt cận trên = không mua đuổi) · lời/lỗ ≥ 2 nếu mua ở giá hiện tại · giá ở nửa trên biên độ phiên · phiên quay đầu (LPS, Backup) · giữ đáy nhịp lùi ≥ 2 phiên (LPS, Backup) · *tham khảo, không chặn:* phiên quay đầu có KL nhích lên so với hôm qua (LPS, Backup) và LPS lùi ≤ 50% nhịp SOS (từ đáy 20 phiên trước SOS lên đỉnh sau SOS); backtest 13/12/2026 không cải thiện / kém hơn nên chỉ hiện để xem · Spring/Test chỉ ở lần test thứ 2 (sau nhịp bật ≥ 5% có phiên KL ≥ TB20) · KL đã khớp < 0,85 lần TB20 (Phá trần: trên trần và KL ≥ 0,85 × 1,5 lần) · đủ 2 phiên lùi liên tiếp KL thấp nếu có phiên bán mạnh chưa cạn cung (trong 10 phiên, không tự hết hạn sau 3 phiên).
 - **Khớp lệnh không bị xả** (chỉ bảng kiểm tra, khi xem phiên hôm nay; `intraday.tape_item`): đọc thẻ *Khớp lệnh hôm nay*, chưa đạt khi mua chủ động < 40% **hoặc** lệnh lớn (≥ 500 triệu) bán ròng quá 15% tổng KL khớp → kết luận thành *Chờ*. **Chưa kiểm chứng** (nguồn khớp lệnh chỉ có hôm nay nên không backtest được), không vào `good_setup` / sổ thử nghiệm; nguồn lỗi thì mục này hiện "–" và không chặn kết luận.
 - **Kết luận**: Nên vào (bước 1 = 1/3) · Nên vào với ½ rủi ro (đèn vàng) · Đạt nhưng đèn đỏ: không mở lệnh mới · Chờ (lý do đầu tiên chưa đạt) · Không vào (không có điểm mua, lời/lỗ < 2, đã vượt cận trên).
 - **Khối lượng gợi ý** theo vốn, % rủi ro/lệnh (thẻ Rủi ro danh mục) × hệ số đèn, khoảng cắt lỗ, lô 100; bước 1 = 1/3; tổng rủi ro danh mục sau khi mua đủ so với ngưỡng.
 - Tự kiểm tra lại mỗi phút trong giờ giao dịch; có nút **Kiểm tra lại**. Ngoài giờ thì theo nến ngày gần nhất (để chuẩn bị cho phiên tới) và so **KL cả ngày** với 1 lần TB20 (Phá trần 1,5 lần), tương đương ngưỡng 0,85 lần lúc 14h20. Trong phiên, KL so với TB20 chỉ chuẩn trong 14h10–14h29.
 - Cùng một nguồn luật với sổ lệnh thử nghiệm (`intraday.checklist`, `good_setup` gọi lại nó), API `GET /api/symbols/{mã}/check`.
+
+### Chuông 🔔 trên web (`components/Bell.tsx`, `GET /api/bell`)
+Nút 🔔 ở góc phải thanh trên cùng: các mã đạt **kịch bản mua đẹp** hôm nay, có mã mới thì hiện số. Bấm 🔔 → **Bật thông báo trên máy tính** (chỉ một lần): từ đó trình duyệt hiện thông báo có tiếng, kể cả khi bạn đang ở tab hay chương trình khác. Bấm vào thông báo để mở trang mã.
+- Reo theo các lượt quét 14h10–14h29 của sổ thử nghiệm (phần dưới); trang web hỏi máy chủ mỗi 30 giây (tab bị che lâu thì Chrome giãn ra khoảng 1 phút). Không quét cả ngày, vì điều kiện KL so với TB20 chỉ đúng khi gần hết phiên. Việc quét không dùng AI nên không tốn token.
+- Mã sổ thử nghiệm đang giữ vẫn báo, ghi "sổ thử nghiệm đang giữ". Đèn đỏ vẫn báo, màu đèn nằm ngay ở tiêu đề thông báo.
+- Mở trang khi đã có tin thì chỉ hiện số, không reo lại tin cũ.
+- Cần: task "Wyckoff Intraday" chạy tới khoảng 14h31 (đừng đóng cửa sổ đen của nó), máy chủ đang bật và trang web đang mở. Đóng trình duyệt thì chuông không reo, vẫn còn tin Telegram.
+- Chuông đổi thành 🔕 khi không hỏi được máy chủ, hoặc từ 14h20 mà việc quét không chạy (chưa quét lượt nào, hay cửa sổ bị đóng sớm). Trước 14h29 có thể mở lại bằng `scripts\intraday.bat --loop --only-auto`.
+- Không thấy thông báo: bấm **Thử chuông**. Vẫn không hiện thì kiểm tra Focus assist và Settings → System → Notifications của Windows.
 
 ### Khớp lệnh hôm nay (thẻ trên trang mã, `GET /api/symbols/{mã}/trades`)
 Từng lệnh khớp trong ngày (mới nhất trước), **mua / bán chủ động** (% và KL), **delta**, nút lọc **lệnh lớn** (giá trị ≥ 500 triệu đồng) và tổng mua/bán của lệnh lớn. Tự tải lại mỗi phút trong giờ giao dịch khi tab đang mở. Dùng để đọc lực cung cầu theo Wyckoff: giá giảm mà toàn lệnh nhỏ là cung yếu, lệnh bán lớn dồn dập là đang xả.
@@ -143,7 +154,7 @@ Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo
 **Điều kiện mua đẹp** (`good_setup`), mã phải đạt đủ tất cả:
 - Kế hoạch có điểm mua: LPS, LPS mới, LPS sâu, Backup, Phá trần hoặc Spring/Test.
 - Giá nằm trong vùng mua. Đã vượt cận trên thì không mua đuổi.
-- Lời/lỗ ≥ 2.
+- Lời/lỗ ≥ 2, tính từ giá đang mua (`plan.rr_at`), không phải từ giữa vùng mua như con số ghi trong kế hoạch.
 - Giá ở nửa trên biên độ phiên.
 - Riêng LPS và Backup: giá đóng cửa tăng so với hôm qua (phiên quay đầu).
 - KL đã khớp dưới 0,85 lần TB20. Riêng Phá trần: KL ≥ 0,85 × 1,5 lần TB20 và giá trên trần.
@@ -156,8 +167,8 @@ Nguồn VPS (`bgapidatafeed.vps.com.vn`, API không chính thức, KL tính theo
 - Ghi vào bảng `paper_trades` ở giá lúc kiểm tra, kèm cắt lỗ, mục tiêu và toàn bộ kế hoạch lúc mua.
 - Ghi thêm các yếu tố để phân tích sau: đèn, lời/lỗ, KL đã khớp / TB20, vị trí giá trong phiên.
 - Đèn đỏ vẫn mua, để đo xem mua lúc đèn đỏ có đáng không.
-- Mỗi mã mua tối đa 1 lần/ngày, và không mua chồng khi lệnh cũ của mã đó chưa bán hết.
-- Báo Telegram 📒 và hiện ở thẻ "Trong phiên hôm nay" trên trang chủ.
+- Mỗi mã báo và mua tối đa 1 lần/ngày. Không mua chồng khi lệnh cũ của mã đó chưa bán hết: mã sổ đang giữ mà đạt điều kiện thì vẫn báo (🔔), chỉ không mua thêm.
+- Báo Telegram, reo chuông trên web và hiện ở thẻ "Trong phiên hôm nay" trên trang chủ (📒 = app vừa mua thử). Tin Telegram và bảng Kiểm tra trước khi mua có dòng ⚠️ ghi lịch sử của luật (% thắng, R TB hai giai đoạn): luật chỉ lãi nhẹ ở 2019–23 và lỗ ở 2024–26, nên chưa nên mua theo bằng tiền thật.
 
 **Bán theo luật** (`positions.simulate`, cùng luật với backtest):
 - Đóng cửa dưới cắt lỗ thì bán phiên sau, có tính T+2.
@@ -175,16 +186,17 @@ Tin Telegram lúc 15:30 có mục "Sổ thử nghiệm" liệt kê các lệnh v
   - Nút **Cập nhật giá trong phiên**: tải giá đang khớp cho các lệnh đang giữ (`/api/paper?live=1`), cột Giá mới nhất ghi "trong phiên". Lãi/lỗ và R là tạm tính; luật bán (cắt lỗ, T1/T2) vẫn chỉ chạy theo nến đã đóng cửa.
   - Khối **Điều kiện nào giúp thắng?**: các biến thể bỏ / thêm từng điều kiện của backtest đó, kèm kết luận.
 - Xem trên terminal: `.venv\Scripts\python -m app.core.paper`.
-- **Review hàng tháng (07:30 ngày 1, task "Wyckoff Monthly Review"):** `scripts\monthly-review.bat` chạy lại backtest tín hiệu, backtest danh mục, `app.setup_bt` và kiểm tra sức khỏe (khoảng 10 phút; backtest chạy đủ mã nên thống kê trên trang mã và trang Kết quả cũng được cập nhật), gom sổ thử nghiệm, các lần chạy lỗi và commit trong tháng (`app.monthly`). Sau đó Claude Code ở chế độ chỉ đọc làm theo `scripts\monthly-review.md`: đối chiếu kế hoạch tháng trước, so số liệu với tháng trước, rà logic Wyckoff/code, rồi ghi **kế hoạch P1, P2…** vào `logs\monthly-plan-YYYYMM.md` và gửi tóm tắt Telegram. Không tự sửa gì. **Duyệt:** mở Claude Code trong thư mục app, gõ `duyệt kế hoạch tháng MM/YYYY: P1, P3` (hoặc `tất cả`). Thay đổi luật chỉ được giữ khi backtest tốt hơn ở cả 2019–23 lẫn 2024–26. Chạy tay: `scripts\monthly-review.bat`. Đăng ký: `register-task.ps1`.
+- **Review hàng tháng (07:30 ngày 1, task "Wyckoff Monthly Review"):** `scripts\monthly-review.bat` chạy lại backtest tín hiệu, backtest danh mục, `app.setup_bt`, Sổ Top 10 trên lịch sử (`app.rank_bt --book`) và kiểm tra sức khỏe (khoảng 13 phút; backtest chạy đủ mã nên thống kê trên trang mã và trang Kết quả cũng được cập nhật), gom sổ thử nghiệm, các lần chạy lỗi và commit trong tháng (`app.monthly`). Sau đó Claude Code ở chế độ chỉ đọc làm theo `scripts\monthly-review.md`: đối chiếu kế hoạch tháng trước, so số liệu với tháng trước, rà logic Wyckoff/code, rồi ghi **kế hoạch P1, P2…** vào `logs\monthly-plan-YYYYMM.md` và gửi tóm tắt Telegram. Không tự sửa gì. **Duyệt:** mở Claude Code trong thư mục app, gõ `duyệt kế hoạch tháng MM/YYYY: P1, P3` (hoặc `tất cả`). Thay đổi luật chỉ được giữ khi backtest tốt hơn và có lãi ở cả 2019–23 lẫn 2024–26. Chạy tay: `scripts\monthly-review.bat`. Đăng ký: `register-task.ps1`.
 - **Xem lại hằng tuần (16:00 thứ 6):** `scripts\weekly-review.bat` chạy lại `app.rank_bt` và `app.setup_bt` (khoảng 5 phút), rồi chạy Claude Code ở chế độ chỉ đọc. Claude đọc sổ thử nghiệm (`app.core.paper --review`, có cả backtest cùng luật), luật mua và skill, rồi ghi `logs\review-YYYYMMDD.md` (lệnh thua và dấu hiệu bị bỏ qua, lệnh thắng, giả thuyết sửa luật) và gửi tóm tắt Telegram. Claude không tự sửa luật. Báo cáo tách 2 loại phát hiện:
   - **Lỗi lệch so với luật skill**: sửa được ngay, sau khi bạn duyệt.
-  - **Đổi luật**: bằng chứng chính là backtest cùng luật. Biến thể nào tốt hơn "Đủ luật" ≥ 0,1R ở cả 2019–23 lẫn 2024–26 (mỗi giai đoạn ≥ 100 lệnh) thì được đề xuất ngay. Sổ thử nghiệm dùng để kiểm thực tế có giống backtest không: kết luận cho cả sổ cần ≥ 50 lệnh đã đóng, so giữa các nhóm cần ≥ 100 lệnh đã đóng (mỗi nhóm ≥ 30 lệnh).
+  - **Đổi luật**: bằng chứng chính là backtest cùng luật. Biến thể nào tốt hơn "Đủ luật" ≥ 0,1R ở cả 2019–23 lẫn 2024–26 **và R TB > 0 ở cả hai** (mỗi giai đoạn ≥ 100 lệnh) thì được đề xuất ngay; tốt hơn mà vẫn lỗ thì chỉ ghi lại. Sổ thử nghiệm dùng để kiểm thực tế có giống backtest không: kết luận cho cả sổ cần ≥ 50 lệnh đã đóng, so giữa các nhóm cần ≥ 100 lệnh đã đóng (mỗi nhóm ≥ 30 lệnh).
+  - **So hai sổ**: Sổ thử nghiệm và Sổ Top 10 (xem phần *Top 10 tiềm năng*); dưới 20 lệnh đã đóng thì chưa kết luận.
   - Thứ 6 cuối mỗi tháng có thêm **tổng kết tháng**, so với các tháng trước và với backtest cùng luật.
   Bạn duyệt rồi mới sửa `good_setup`, `plan.py` hoặc skill.
 - Kết quả không được lưu sẵn mà tính lại từ phiên mua mỗi lần xem, nên đổi luật bán thì kết quả cũ cũng đổi theo.
 
 **Lưu ý:**
-- Cần task "Wyckoff Intraday" (14:05, `--loop --only-auto`, chỉ tự mua, không cảnh báo giá). Đăng ký bằng `scripts\register-task.ps1`.
+- Cần task "Wyckoff Intraday" (14:05, `--loop --only-auto`, chỉ tự mua, không cảnh báo giá; chạy cả khi máy dùng pin). Đăng ký bằng `scripts\register-task.ps1`.
 - Thử ngay mà không ghi, không gửi: `scripts\intraday.bat --dry-run --auto`.
 
 **Mã đang giống sơ đồ nào** (`wyckoff.classify`), hiện trên trang mã và tô sáng pha trên sơ đồ mẫu:
@@ -223,6 +235,19 @@ Kiểm chứng 28/11/2026 (`--compare`, 1.304 lệnh đã đóng): banker đang 
 Theo mức banker lúc mua (mọi lệnh): 0% kém nhất ở cả hai giai đoạn (2019–23 −0,07R, 2024–26 −0,23R); mức tốt nhất đổi theo giai đoạn (25–50% ở 2019–23, ≥ 50% ở 2024–26).
 **Nhãn trạng thái MCDX** (dưới khung MCDX, dưới cột Banker): *Chưa ai kéo* (không đỏ, vàng thấp) · *Chỉ có đầu cơ* (có vàng, không đỏ) · *Tay to rút ở vùng cao* (đỏ giảm ≥ 10% cột trong 5 phiên khi giá trong 3% dưới đỉnh 20 phiên) · *Tay to bắt đầu vào* (đỏ vừa xuất hiện hoặc tăng ≥ 10% cột khi còn dưới nửa cột) · *Tay to dẫn dắt* (đỏ ≥ 50% và trên TB 10 phiên) · *Tay to giảm* · *Tay to có mặt*. Bảng Kiểm tra trước khi mua có dòng **MCDX (tham khảo)**: ⚠ khi banker 0%; dòng này không ảnh hưởng kết luận, tự mua thử nghiệm và nhật ký.
 
+**RS so VNINDEX** (nút cùng tên trên biểu đồ trang mã cổ phiếu, mặc định bật; `wyckoff.rs_line`): đường RS = giá mã ÷ VNINDEX, thang 100 = đỉnh RS của 120 phiên tới phiên đang xem. Trên nét đứt (90% đỉnh 120 phiên, màu xanh) = khỏe hơn thị trường, dưới (đỏ) = yếu hơn. Dòng đọc nhanh ghép thêm *cung cạn* = KL TB 10 phiên thấp hơn KL TB 60 phiên (cùng cách tính với bảng Top). Đèn đỏ thì không xếp loại tốt / xấu.
+Đo 22/12/2026: mọi mã GT TB20 ≥ 10 tỷ, 4 phiên mỗi tháng từ 6/2019; lợi nhuận 60 phiên sau hơn trung bình các mã cùng phiên bao nhiêu điểm % (2019–23 / 2024–26):
+
+| | Đèn xanh | Đèn vàng | Đèn đỏ |
+|---|---|---|---|
+| Khỏe + cung cạn | **+3,3 / +4,2** | **+3,9 / +3,4** | −0,5 / −1,6 |
+| Khỏe + KL còn lớn | +1,3 / +1,1 | +1,3 / +0,5 | −1,3 / −1,7 |
+| Yếu + cung cạn | −3,6 / −1,0 | −2,6 / −0,2 | +1,2 / +0,4 |
+| Yếu + KL còn lớn | −1,6 / −2,3 | −3,2 / −1,5 | −1,6 / +1,1 |
+
+Chưa trừ phí, chỉ có mã đang niêm yết, và ngưỡng chọn trên chính dữ liệu này nên thực tế nhiều khả năng kém hơn. Chỉ để xem: không vào luật mua, không vào công thức Top 10.
+**Chỉ báo khác đã đo cùng ngày (không cần thêm hay đo lại):** MA20/50/200, Ichimoku, RSI, MACD, MCDX đứng một mình đều không đoán được 20 phiên sau (|t| ≤ 1,1). MA50, Ichimoku, RSI và MCDX gần như trùng nhau (tương quan hạng 0,79–0,91), bật một cái là đủ. OBV, CMF, sóng khối lượng (Weis) và vùng giá nhiều KL nhất (POC) gần bằng 0 hoặc đổi chiều giữa hai giai đoạn.
+
 **Lọc 💎 Cơ bản tốt** (Tổng quan, `fundamentals.is_good`): có lãi, LNST 4 quý tăng ≥ 15% so với 4 quý trước, ROE ≥ 15%, nợ vay ≤ 1,5 lần VCSH (ngưỡng "Tốt" của thẻ Cơ bản; không xét P/E vì DB không lưu). Chỉ để chọn doanh nghiệp, không phải điều kiện mua.
 **Gợi ý mã cơ bản tốt sắp / vừa bùng nổ** (`core/fundwatch.py`, để không lỡ nhịp kiểu KLB 25/11/2026). Chỉ xét mã cơ bản tốt có GT TB20 ≥ 1 tỷ (thấp hơn ngưỡng quét, thanh khoản mỏng nên cẩn thận):
 - **⏳ Đang nén**: 15 phiên đi ngang trong biên ≤ 8%, KL TB 10 phiên gần nhất ≤ 0,7 × KL TB 50 phiên trước (cung cạn). Kèm mốc cần vượt và KL cần có.
@@ -260,12 +285,34 @@ Bảng xếp hạng **để tham khảo, không phải luật mua mới**: tín 
 | **3. Dòng tiền** (2 × 50) | Khối ngoại: 25 + 25 × (mua ròng 20 phiên / GT 20 phiên ÷ 10%), kẹp 0–50. Tự doanh: như trên với thang 3%. Thiếu dữ liệu: 25 (trung tính). |
 
 - **Chạy song song 2 công thức** để so: nút *Công thức: Mới / Cũ (3 mục)* trên trang. Công thức cũ xếp theo điểm 3 mục, chỉ mã có điểm mua như ban đầu; có snapshot riêng (`rank_daily_ref`), kiểm chứng riêng (`rank_bt_ref`, chạy cùng lệnh `python -m app.rank_bt`), một dòng riêng trong tin Telegram và dòng *Cả hai công thức cùng chọn* trên trang.
-- **Lọc điểm vào đẹp** (ô *Điểm vào* trên trang, áp cho cả hai công thức; **mặc định của công thức mới**, kể cả tin Telegram và lịch sử Top 10; công thức cũ mặc định mọi mã có điểm mua): Spring / chuẩn bị Spring (kế hoạch Spring/Test hoặc sát đáy SC ±5% chưa test), sát trần, vừa SOS phá trần (D-SOS, D sớm), D-LPS. Mã Spring nằm ở nhóm bị loại (B/C, dưới hỗ trợ) được chấm theo thang của nhóm được xếp để lọc được. Kiểm chứng 2019–2026, top 10 trong 4 điểm vào vượt TB thị trường mỗi 20 phiên: công thức mới +0,71% / +0,98%, cũ −0,42% / +1,32% (2019–23 / 2024–26); riêng nhóm sát trần và SOS phá trần hơn TB ở cả hai giai đoạn, Spring và D-LPS đứng riêng thì không.
+- **Danh sách mặc định: mọi mã được xếp hạng** (trang, tin Telegram và lịch sử Top 10; từ 22/12/2026, trước đó chỉ xếp trong 4 điểm vào đẹp). Lý do: giữ 60 phiên và không mua lúc đèn đỏ thì mọi mã được +18,4%/năm, 4 điểm vào +12,0%/năm (hơn rõ ở 2019–23, ngang nhau ở 2024–26). Công thức cũ mặc định mọi mã có điểm mua.
+- **Lọc điểm vào đẹp** (ô *Điểm vào* trên trang, áp cho cả hai công thức): Spring / chuẩn bị Spring (kế hoạch Spring/Test hoặc sát đáy SC ±5% chưa test), sát trần, vừa SOS phá trần (D-SOS, D sớm), D-LPS. Mã Spring nằm ở nhóm bị loại (B/C, dưới hỗ trợ) được chấm theo thang của nhóm được xếp để lọc được. Kiểm chứng 2019–2026, top 10 trong 4 điểm vào vượt TB thị trường mỗi 20 phiên: công thức mới +0,71% / +0,98%, cũ −0,42% / +1,32% (2019–23 / 2024–26); riêng nhóm sát trần và SOS phá trần hơn TB ở cả hai giai đoạn, Spring và D-LPS đứng riêng thì không.
 - **Tính lại sau mỗi phiên**: lần quét 15:30 (quét đủ mọi mã) chấm xong thì lưu cả bảng của phiên vào `rank_daily`; trong giờ giao dịch không tính. Trang hiện ▲▼/🆕 so với phiên trước hoặc 1 tuần trước (phiên quét thứ 5 trước đó), các mã **rời top** (kèm hạng hiện tại hoặc lý do) và số phiên mỗi mã nằm trong top trong 20 phiên gần nhất. Lần đầu (và máy D sau khi pull) chạy một lần `python -m app.rank_bt --daily` để lấp các phiên đã quét.
 - **Tự doanh** tải lúc quét cho các mã GT ≥ 10 tỷ (`proprietary.sync_prop`), chấp nhận nguồn CafeF trễ ≤ 2 phiên; chỉ dùng cho mục Dòng tiền (tham khảo).
-- **Tin Telegram 15:30** có thêm đoạn `🏆 Top 10 tiềm năng` (mã · điểm, 🆕 = mới vào top, dòng *Rời top*, link trang `/top`); đèn đỏ thì ghi "chỉ để theo dõi".
+- **Tin Telegram 15:30** có thêm đoạn `🏆 Top 10 tiềm năng` (mã · điểm, 🆕 = mới vào top, dòng *Rời top*, link trang `/top`); đèn đỏ thì ghi "chỉ để theo dõi". Khi Sổ Top 10 có việc cho phiên tới, và mỗi thứ 6, có thêm dòng `📗 Sổ Top 10 (giấy)`.
 - Danh sách có thể gồm mã **chưa có điểm mua** (vd đang tăng Pha E, mới tạo đáy): chờ nhịp lùi / vùng vào theo kế hoạch. Ô *Chỉ mã có điểm mua* trên trang để lọc. Phí + thuế + trượt giá ~1% mỗi lần mua–bán nên dùng để chọn mã nắm 1–3 tháng, không đổi liên tục.
 - **Kiểm chứng lịch sử** (`python -m app.rank_bt`, khoảng 1 phút): đầu mỗi tháng từ 2019-06 chấm lại mọi mã đủ thanh khoản chỉ bằng dữ liệu tới ngày đó (cùng hàm chấm điểm), so lợi nhuận 20 phiên sau (mua giá mở cửa phiên kế tiếp) của top 10 với nhóm được xếp, mọi mã đủ thanh khoản và VNINDEX, tách 2019–23 / 2024–26. Cách đọc: *có lợi thế* khi cột Top cao hơn cột *Đủ thanh khoản* ở **cả hai** giai đoạn; *Top thắng* = % số tháng top hơn TB mọi mã đủ thanh khoản; IC = tương quan hạng giữa điểm (tổng và từng thành phần) với lợi nhuận, > 0,05 mới có ích. Giới hạn: chỉ mã đang niêm yết, chưa trừ phí và trượt giá. Kết quả ghi bảng `rank_bt` (thẻ trên trang Top) và `logs/rank-bt-YYYYMMDD.csv`; task thứ 6 (`scripts/weekly-review.bat`) tự chạy lại, log ở `logs/rank-bt-last.txt`. Lần chạy 28/11/2026 với công thức mới: top 10 +1,49% / 20 phiên so với +0,41% của mọi mã đủ thanh khoản ở 2019–23, +1,39% so với +0,09% ở 2024–26, thắng 60% / 65% số tháng (công thức cũ: −0,08% ở 2019–23, IC ≈ 0).
+
+### Sổ Top 10 (sổ giấy, `core/topbook.py`, thẻ trên trang `/top`)
+Sổ thứ hai, chạy song song với *Sổ lệnh thử nghiệm* từ thứ 6 25/12/2026 để so. Không phải lệnh thật, không tính vào Danh mục.
+
+**Luật:**
+- Mỗi thứ 6 sau lần quét 15:30: còn chỗ (tối đa 10 mã, mỗi mã 1/10 vốn) và đèn không đỏ thì mua mã hạng cao nhất chưa có, trong top 20 của danh sách mọi mã. Thứ 6 nghỉ lễ thì bỏ qua tuần đó.
+- Giữ đủ 60 phiên: còn trong top 20 thì giữ thêm 60 phiên, không thì bán.
+- Đóng cửa thấp hơn giá mua 20% thì bán. Mức này làm giảm nhẹ lợi nhuận trong lịch sử; vẫn giữ vì dữ liệu chỉ có mã đang niêm yết nên không thấy rủi ro một mã sập hẳn.
+- Mọi lệnh khớp ở giá mở cửa phiên sau, trừ phí, thuế và trượt giá. Trần trắng không mua được, sàn trắng dời bán sang phiên sau.
+
+**Không lưu lệnh:** mỗi lần xem chạy lại từ thứ hạng và màu đèn đã lưu lúc quét (`rank_daily`) và giá, nên đổi ngưỡng đèn trong `.env` không làm đổi quá khứ. API `GET /api/topbook`.
+
+**Cùng luật trên lịch sử** (`.venv\Scripts\python -m app.rank_bt --book`, khoảng 2 phút, tự chạy ngày 1 hằng tháng, ghi bảng `topbook_bt`). Lần chạy 22/12/2026, TB của 5 cách chọn ngày xét trong tuần, đã trừ phí:
+
+| 06/2019 – 12/2026 | Lợi nhuận mỗi năm | Sụt vốn sâu nhất | Thắng 2019–23 / 2024–26 | Lãi TB mỗi lệnh |
+|---|---|---|---|---|
+| **Sổ Top 10** | +20,5% | −25,7% | 61% / 51% | +14,1% / +3,3% |
+| Chọn mã bừa, cùng luật | +3,0% | −47,5% | 51% / 36% | +6,4% / −2,3% |
+| Mua-giữ VNINDEX | +7,4% | −40,3% | – | – |
+
+**Giới hạn:** luật được chọn trên chính dữ liệu này, dữ liệu chỉ có mã đang niêm yết, và năm 2021 góp phần lớn lợi nhuận, nên thực tế nhiều khả năng kém hơn. Đèn của sổ thật còn xét thêm hai ngưỡng `VNI_RED`/`VNI_GREEN`, đèn trong lịch sử thì không. Trước khi dùng tiền thật, nên chờ sổ giấy chạy ít nhất một vòng 60 phiên kể từ lần mua đầu.
 
 ## Danh mục đang giữ
 Trên trang mã, mục Kế hoạch giao dịch, bấm **Ghi nhận đã mua**. Có thể sửa giá mua; nếu mua từ trước thì chọn ngày mua. Cắt lỗ và mục tiêu được **chốt theo kế hoạch tại ngày mua**, không đổi theo các lần quét sau. Mã được tự thêm vào watchlist.

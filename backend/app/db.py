@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS rank_bt (              -- kiểm chứng lịch sử 
   period TEXT PRIMARY KEY, months INT, top_n INT, hold INT, top_ret REAL, elig_ret REAL, liq_ret REAL, vni_ret REAL,
   beat_pct REAL, top_win REAL, ic REAL, ic_w REAL, ic_t REAL, ic_f REAL, updated TEXT
 );
+CREATE TABLE IF NOT EXISTS topbook_bt (           -- Sổ Top 10 chạy lại trên lịch sử (app.rank_bt --book), TB nhiều lần chạy; name: book / random / vni
+  period TEXT NOT NULL, name TEXT NOT NULL, cagr REAL, lo REAL, hi REAL, mdd REAL,      -- %/năm (TB, thấp nhất, cao nhất), sụt sâu nhất %
+  n REAL, win REAL, avg REAL, avg_win REAL, avg_loss REAL, days REAL, updated TEXT,       -- n = số lệnh mỗi lần chạy; avg... = % sau phí
+  PRIMARY KEY (period, name)
+);
 CREATE TABLE IF NOT EXISTS watchlist (
   sym TEXT PRIMARY KEY, note TEXT, added TEXT DEFAULT (date('now'))
 );
@@ -138,6 +143,10 @@ def _migrate(conn):
     if pt and "tape" not in pt:
         conn.execute("ALTER TABLE paper_trades ADD COLUMN tape TEXT")
         conn.commit()
+    for t in ("positions", "sales", "paper_trades"):     # hệ số đã nhân vào giá khi có cổ tức / chia cổ phiếu (data._rescale)
+        if "adj" not in {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}:
+            conn.execute(f"ALTER TABLE {t} ADD COLUMN adj REAL NOT NULL DEFAULT 1")
+            conn.commit()
     # bản cũ ghi chú cố định "đang giữ" khi ghi nhận mua (không đổi khi bán): bỏ, trạng thái giờ tính từ Danh mục
     if conn.execute("SELECT 1 FROM watchlist WHERE note='đang giữ' LIMIT 1").fetchone():   # chỉ ghi khi còn cần dọn
         conn.execute("UPDATE watchlist SET note=NULL WHERE note='đang giữ'")
@@ -148,6 +157,9 @@ def _migrate(conn):
             conn.execute(f"ALTER TABLE {t} ADD COLUMN setup TEXT")
             conn.execute(f"ALTER TABLE {t} ADD COLUMN pool INTEGER DEFAULT 1")
             conn.commit()
+    if "light" not in {r[1] for r in conn.execute("PRAGMA table_info(rank_daily)")}:      # màu đèn lúc quét, cho Sổ Top 10
+        conn.execute("ALTER TABLE rank_daily ADD COLUMN light TEXT")
+        conn.commit()
     if "replay" not in {r[1] for r in conn.execute("PRAGMA table_info(signals)")}:
         # tín hiệu có trước cột này không biết là báo thật hay tạo lại: coi là tạo lại để không làm đẹp kết quả
         conn.execute("ALTER TABLE signals ADD COLUMN replay INTEGER DEFAULT 0")

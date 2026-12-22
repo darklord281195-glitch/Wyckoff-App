@@ -13,7 +13,8 @@ pushd backend
 popd
 set PY=backend\.venv\Scripts\python.exe -X utf8 -c
 %PY% "import sys; sys.path.insert(0, 'backend'); from app.db import connect; from app.core.paper import review_data; open('logs/review-data.txt', 'w', encoding='utf-8').write(review_data(connect()))"
-type scripts\weekly-review.md | claude -p --max-turns 40 --allowedTools "Read" "Grep" "Glob" "Edit(./logs/**)" "Write(./logs/**)" > logs\review-last-run.txt 2>&1
+REM Quyen Edit(./logs/**) gom ca tao file moi. Chan Bash/PowerShell: doi thu muc thi ./logs tro sai cho, khong ghi duoc (loi 18/12/2026)
+type scripts\weekly-review.md | claude -p --max-turns 40 --allowedTools "Read" "Grep" "Glob" "Edit(./logs/**)" --disallowedTools "Bash" "PowerShell" > logs\review-last-run.txt 2>&1
 if exist logs\review-telegram.txt goto send
 %PY% "import sys; sys.path.insert(0, 'backend'); from app import notify; notify.enabled() and notify.send_text('!! Xem lai so thu nghiem tuan nay bi loi: xem logs/review-last-run.txt')"
 goto end

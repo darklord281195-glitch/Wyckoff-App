@@ -5,7 +5,7 @@ Nguồn dự phòng (nến ngày): DNSE/Entrade chart API, cùng đơn vị giá
 lỗi, và chỉ để NỐI THÊM phiên mới: các phiên trùng phải khớp giá đóng cửa trong DB (≤ 0,5%), KL quy đổi theo tỷ lệ các
 phiên trùng (VNINDEX của DNSE tính KL khác ~30%). Không bao giờ tải lại toàn bộ lịch sử từ nguồn dự phòng.
 """
-import json, time, datetime as dt, urllib.request
+import bisect, json, time, datetime as dt, urllib.request
 from . import corpact
 
 API = "https://dchart-api.vndirect.com.vn/dchart/history?resolution={r}&symbol={s}&from={f}&to={t}"
@@ -13,6 +13,7 @@ FALLBACK_API = "https://services.entrade.com.vn/chart-api/v2/ohlcs/{kind}?from={
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 MATCH_TOL = 0.005                     # giá đóng cửa các phiên trùng: lệch tối đa 0,5% mới coi là cùng thang giá
 FALLBACK_USED: set[str] = set()       # mã đã phải lấy từ nguồn dự phòng (đọc sau mỗi lần đồng bộ, vd lần quét)
+RESCALED: dict[str, float] = {}       # mã đang giữ vừa được quy đổi giá vốn, cắt lỗ, mục tiêu: hệ số (đọc như trên)
 
 
 TRADES_API = "https://bgapidatafeed.vps.com.vn/getliststocktrade/{s}"   # khớp lệnh hôm nay (VPS, API không chính thức)
@@ -119,6 +120,72 @@ def add_atc(hourly: list[dict], daily: list[dict]) -> list[dict]:
     return out
 
 
+def adj_factor(bars: list[dict], rec: dict | None) -> float:
+    """Hệ số đưa giá đã lưu ở rec (một phiên, có d và c lúc lưu) về thang giá của bars. Khác 1 khi sau đó có cổ tức / chia cổ
+    phiếu làm nguồn điều chỉnh lại giá quá khứ; lệch ≤ 0,5% hoặc bars không có phiên đó thì coi như không đổi."""
+    c = rec and next((b["c"] for b in reversed(bars) if b["d"] == rec.get("d")), None)
+    f = c / rec["c"] if c and rec.get("c") else 1.0
+    return f if abs(f - 1) > MATCH_TOL else 1.0
+
+
+def _rescale(conn, sym: str, rows: list[dict]) -> None:
+    """Giá điều chỉnh đổi: quy đổi giá đã lưu của Danh mục, lần bán và sổ thử nghiệm sang thang giá mới (rows), để so được
+    với nến. Gọi trước khi ghi đè giá, cùng transaction, nên không nhân hai lần và không dở dang. Cột adj giữ hệ số đã nhân.
+
+    Hệ số lấy theo ngày của từng lệnh: lệnh ghi từ ngày GDKHQ trở đi đã ở thang giá mới, hệ số 1.
+    shortcut: ngày mua chưa từng có nến trong DB (lỡ lần quét) mà GDKHQ ngay phiên sau thì không quy đổi; và khôi phục bản sao
+    lưu cũ hơn ngày GDKHQ thì giá trong đó cũng không quy đổi lại. Cần thì lưu thêm giá đóng cửa tham chiếu cho từng lệnh."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")       # khóa ghi trước khi đọc giá cũ: trang web và lần quét cùng chạy vẫn chỉ nhân một lần
+    old = {r["d"]: dict(r) for r in conn.execute("SELECT d, o, h, l, c FROM ohlcv WHERE sym=? ORDER BY d", (sym,))}
+    new = {r["d"]: r for r in rows}
+    days = [d for d in old if d in new]
+
+    def factor(day):
+        i = bisect.bisect_right(days, day or "") - 1
+        return adj_factor([new[days[i]]], old[days[i]]) if i >= 0 and day <= days[-1] else 1.0
+
+    def levels(f):      # mốc trùng đúng giá của một nến thì lấy số của nguồn: làm tròn không được biến "bằng" thành "dưới"
+        same = {round(old[d][k], 3): new[d][k] for d in days for k in "ohlc" if old[d][k] and abs(new[d][k] / old[d][k] - f) < 1e-3}
+        return lambda x: x and same.get(round(x, 3), round(x * f, 3))
+
+    todo = []           # tính xong hết rồi mới ghi: lỗi giữa chừng thì chưa lệnh nào bị đổi
+    for table, day in (("positions", "entry_d"), ("paper_trades", "d")):
+        for p in conn.execute(f"SELECT * FROM {table} WHERE sym=?", (sym,)):
+            f = factor(p[day])
+            if f == 1:
+                continue
+            lv = levels(f)
+            px = lv(p["entry_px"])
+            todo.append((f"UPDATE {table} SET entry_px=?, stop=?, targets=?, adj=adj*? WHERE id=?",
+                         (px, lv(p["stop"]), json.dumps([lv(t) for t in json.loads(p["targets"] or "[]")]), px / p["entry_px"], p["id"])))
+            if table == "positions":
+                todo.append(("UPDATE positions SET stop0=?, exit_px=exit_px*? WHERE id=?", (lv(p["stop0"]), factor(p["exit_d"]), p["id"])))
+                if p["status"] == "open":
+                    RESCALED[sym] = f
+    for s in conn.execute("SELECT s.id, s.d FROM sales s JOIN positions p ON p.id=s.pos_id WHERE p.sym=?", (sym,)):
+        f = factor(s["d"])
+        todo.append(("UPDATE sales SET px=px*?, adj=adj*? WHERE id=?", (f, f, s["id"])))
+    for q, args in todo:
+        conn.execute(q, args)
+
+
+def _reload(conn, sym: str, days: int) -> list[dict]:
+    """Giá điều chỉnh đổi (chia tách/cổ tức): tải lại cả đoạn lịch sử đang có rồi mới xóa bản cũ. Chỉ tải `days` ngày thì
+    mã mất phần cũ và các backtest thiếu mã đó. Lỗi mạng hoặc chỉ có nguồn dự phòng (thang giá khác) -> giữ nguyên bản cũ."""
+    first = conn.execute("SELECT min(d) FROM ohlcv WHERE sym=?", (sym,)).fetchone()[0]
+    rows = fetch_remote(sym, max(days, (dt.date.today() - dt.date.fromisoformat(first)).days + 1))
+    if not rows or getattr(rows, "src", "vndirect") != "vndirect":
+        raise RuntimeError(f"{sym}: giá điều chỉnh đổi nhưng chưa tải lại được lịch sử")
+    try:                             # sự kiện chia cổ phiếu, để điều chỉnh KL đúng ngay; hàm này tự commit nên gọi trước khi sửa giá
+        corpact.sync(conn, [sym], force=True)
+    except Exception:
+        pass
+    _rescale(conn, sym, rows)
+    conn.execute("DELETE FROM ohlcv WHERE sym=?", (sym,))
+    return rows
+
+
 def sync_many(conn, syms: list[str], days: int = 500, workers: int = 6, on_error=None, full: bool = False) -> list[str]:
     """Cập nhật dữ liệu nhiều mã song song: tải mạng trong thread pool, ghi DB ở thread chính.
     full=True: tải lại toàn bộ `days` ngày (vd lấy lịch sử dài cho backtest). Trả về danh sách mã bị lỗi."""
@@ -128,7 +195,7 @@ def sync_many(conn, syms: list[str], days: int = 500, workers: int = 6, on_error
     for s in syms:
         last = None if full else conn.execute("SELECT max(d) FROM ohlcv WHERE sym=?", (s,)).fetchone()[0]
         plan[s] = (last, days if last is None else (today - dt.date.fromisoformat(last)).days + 7)
-    errors, adjusted = [], []
+    errors = []
 
     def job(s):
         time.sleep(0.05)
@@ -149,14 +216,15 @@ def sync_many(conn, syms: list[str], days: int = 500, workers: int = 6, on_error
             elif rows and last is not None:
                 old = conn.execute("SELECT c FROM ohlcv WHERE sym=? AND d=?", (s, rows[0]["d"])).fetchone()
                 if old and abs(old[0] - rows[0]["c"]) / max(old[0], 1e-9) > 0.005:   # giá điều chỉnh đổi
-                    conn.execute("DELETE FROM ohlcv WHERE sym=?", (s,))
-                    rows = fetch_remote(s, days)
-                    adjusted.append(s)
+                    try:
+                        rows = _reload(conn, s, days)
+                    except Exception as e:
+                        errors.append(s); on_error and on_error(e); continue
+            elif rows:                                             # full: ghi đè giá cũ mà không qua _reload
+                _rescale(conn, s, rows)
             conn.executemany("INSERT OR REPLACE INTO ohlcv(sym,d,o,h,l,c,v) VALUES (?,?,?,?,?,?,?)",
                              [(s, r["d"], r["o"], r["h"], r["l"], r["c"], r["v"]) for r in rows])
     conn.commit()
-    if adjusted:                     # vừa có cổ tức/chia tách: tải lại sự kiện để điều chỉnh KL đúng ngay
-        corpact.sync(conn, adjusted, force=True)
     return errors
 
 
@@ -174,12 +242,7 @@ def get_ohlcv(conn, sym: str, days: int = 500, refresh: bool = True) -> list[dic
             # giá điều chỉnh đổi (chia tách/cổ tức) -> tải lại toàn bộ
             old = conn.execute("SELECT c FROM ohlcv WHERE sym=? AND d=?", (sym, rows[0]["d"])).fetchone()
             if old and abs(old[0] - rows[0]["c"]) / max(old[0], 1e-9) > 0.005:
-                conn.execute("DELETE FROM ohlcv WHERE sym=?", (sym,))
-                rows = fetch_remote(sym, days)
-                try:
-                    corpact.sync(conn, [sym], force=True)
-                except Exception:
-                    pass
+                rows = _reload(conn, sym, days)
         conn.executemany("INSERT OR REPLACE INTO ohlcv(sym,d,o,h,l,c,v) VALUES (?,?,?,?,?,?,?)",
                          [(sym, r["d"], r["o"], r["h"], r["l"], r["c"], r["v"]) for r in rows])
         conn.commit()

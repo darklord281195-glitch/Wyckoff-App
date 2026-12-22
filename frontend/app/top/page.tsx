@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import TopBookCard from "@/components/TopBookCard";
 import { api, day, fullDate, num, pct, price, type RankBt, type TopItem, type TopResp, type TopRow } from "@/lib/api";
 
 /** 3 thành phần tính điểm (backend core/rank.py FACTORS); luôn đi kèm số nên không phụ thuộc màu */
@@ -21,7 +22,7 @@ const LIGHT_VN: Record<string, string> = { green: "Đèn xanh", yellow: "Đèn v
 const N_KEY = "wyckoff.top.n";                                   // localStorage: số mã chọn xem (10/20/30)
 const F_KEY = "wyckoff.top.formula";                             // localStorage: công thức đang xem (new / old)
 type Formula = "new" | "old";
-const S_KEY = "wyckoff.top.setup";                               // localStorage: bộ lọc điểm vào
+const S_KEY = "wyckoff.top.setup2";                              // localStorage: bộ lọc điểm vào (đổi khóa 22/12/2026: bỏ mặc định cũ đã lưu)
 const ALL4 = "spring,near,sos,lps";
 const SETUP_ICON: Record<string, string> = { spring: "🌱", near: "⏳", sos: "🚀", lps: "🎯" };
 
@@ -138,7 +139,7 @@ export default function TopPage() {
   const [liqIn, setLiqIn] = useState("10");
   const [onlyBuy, setOnlyBuy] = useState(false);
   const [formula, setFormula] = useState<Formula>("new");
-  const [setup, setSetup] = useState(ALL4);
+  const [setup, setSetup] = useState("");
   // phóng to bảng toàn màn hình (như trang Tổng quan); Esc để thoát
   const tblBox = useRef<HTMLElement>(null);
   const [full, setFull] = useState(false);
@@ -158,9 +159,8 @@ export default function TopPage() {
     setSel(new URLSearchParams(window.location.search).get("date") ?? "");
     try {
       const v = Number(localStorage.getItem(N_KEY)); if ([10, 20, 30].includes(v)) setN(v);
-      const f = localStorage.getItem(F_KEY) === "old" ? "old" : "new";
-      if (f === "old") { setFormula("old"); setOnlyBuy(true); }
-      setSetup(localStorage.getItem(S_KEY) ?? (f === "new" ? ALL4 : ""));   // mặc định: mới = 4 điểm vào, cũ = mọi mã
+      if (localStorage.getItem(F_KEY) === "old") { setFormula("old"); setOnlyBuy(true); }
+      setSetup(localStorage.getItem(S_KEY) ?? "");                 // mặc định: mọi mã
     } catch { /* chế độ riêng tư */ }
     api<string[]>("/api/scan/dates").then(setDates).catch(() => {});
   }, []);
@@ -178,9 +178,8 @@ export default function TopPage() {
 
   /** đổi công thức: mỗi công thức có bộ lọc mặc định riêng (mới: mọi mã; cũ: chỉ mã có điểm mua, như trước) */
   const pickF = (f: Formula) => {
-    const s = f === "new" ? ALL4 : "";                             // mỗi công thức về bộ lọc mặc định của nó
-    setFormula(f); setOnlyBuy(f === "old"); setSetup(s); setOpen(null);
-    try { localStorage.setItem(F_KEY, f); localStorage.setItem(S_KEY, s); } catch { /* bỏ qua */ }
+    setFormula(f); setOnlyBuy(f === "old"); setSetup(""); setOpen(null);
+    try { localStorage.setItem(F_KEY, f); localStorage.removeItem(S_KEY); } catch { /* bỏ qua */ }
   };
   const pickS = (v: string) => { setSetup(v); setOpen(null); try { localStorage.setItem(S_KEY, v); } catch { /* bỏ qua */ } };
   const pickN = (v: number) => { setN(v); try { localStorage.setItem(N_KEY, String(v)); } catch { /* bỏ qua */ } };
@@ -251,8 +250,8 @@ export default function TopPage() {
           </div>
           <select id="setup" className="btn" value={setup} onChange={(e) => pickS(e.target.value)} style={{ width: 230 }}
             title="Chỉ xếp hạng trong các điểm vào Wyckoff: Spring / chuẩn bị Spring (ST, sát đáy SC), sát trần (chờ SOS), vừa SOS phá trần, D-LPS">
-            <option value="">Điểm vào: mọi mã{formula === "old" ? " (mặc định)" : ""}</option>
-            <option value={ALL4}>⭐ Cả 4 điểm vào đẹp{formula === "new" ? " · mặc định" : ""} ({d ? Object.values(d.n_setup).reduce((a, b) => a + b, 0) : "…"})</option>
+            <option value="">Điểm vào: mọi mã</option>
+            <option value={ALL4}>⭐ Cả 4 điểm vào đẹp ({d ? Object.values(d.n_setup).reduce((a, b) => a + b, 0) : "…"})</option>
             {Object.entries(d?.setups ?? { spring: "Spring / chuẩn bị Spring", near: "Sát trần", sos: "SOS phá trần", lps: "D-LPS" }).map(([k, v]) =>
               <option key={k} value={k}>{SETUP_ICON[k]} {v} ({d?.n_setup[k] ?? "…"})</option>)}
           </select>
@@ -328,12 +327,15 @@ export default function TopPage() {
         {d && d.setup.length > 0 && <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           Đang lọc điểm vào: {d.setup.map((k) => d.setups[k]).join(", ")}{formula === "new" ? " · mã Spring ở Pha B/C / dưới hỗ trợ được chấm theo thang của nhóm được xếp" : ""}.
           Kiểm chứng 2019–2026 (top 10 trong 4 điểm vào, vượt TB thị trường mỗi 20 phiên): công thức mới +0,71% / +0,98%, công thức cũ −0,42% / +1,32% (2019–23 / 2024–26).
-          Theo nhóm: sát trần và SOS phá trần tốt hơn TB ở cả hai giai đoạn; Spring và D-LPS đứng riêng thì không hơn TB.</p>}
+          Theo nhóm: sát trần và SOS phá trần tốt hơn TB ở cả hai giai đoạn; Spring và D-LPS đứng riêng thì không hơn TB.
+          Giữ khoảng 3 tháng như Sổ Top 10 thì xếp mọi mã tốt hơn chỉ xếp 4 điểm vào (+18,4% so với +12,0% mỗi năm).</p>}
         {d && d.compare.date && d.dropped.length > 0 && <p style={{ margin: 0, fontSize: 13.5 }}>
           <b>Rời top so với {day(d.compare.date)}:</b>{" "}
           {d.dropped.map((x, i) => <span key={x.sym}>{i ? " · " : ""}<Link href={`/symbol/${x.sym}${at}`}><b>{x.sym}</b></Link>{" "}
             <span className="muted">({x.reason ?? `nay #${x.pos}, ${x.total}%`})</span></span>)}</p>}
       </section>
+
+      <TopBookCard />
 
       <section className="card" style={{ display: "grid", gap: 10 }}>
         <h2 style={{ margin: 0 }}>Kiểm chứng lịch sử · công thức {old ? "cũ (3 mục)" : "mới"}</h2>

@@ -207,7 +207,7 @@ def test_old_formula_in_parallel(tmp_path, monkeypatch):
     top = rank.daily_top(conn, ds[-1], None, n=3)
     assert conn.execute("SELECT count(*) FROM rank_daily_ref WHERE date=?", (ds[-1],)).fetchone()[0] == len(rows)
     assert all(x["eligible"] for x in top["old"]["rows"]) and len(top["old"]["rows"]) <= 3
-    assert all(x["setup"] for x in top["rows"])
+    assert top["rows"] and not any(x["excluded"] for x in top["rows"])                      # mặc định: mọi mã được xếp
     snap = {s: (su, pool) for s, su, pool in conn.execute("SELECT sym, setup, pool FROM rank_daily WHERE date=?", (ds[-1],))}
     assert all((x["setup"], int(not x["excluded"])) == snap[x["sym"]] for x in rows if x["total"] is not None)
     assert rank.positions(conn, ds[-1], 0, setups=set(rank.SETUPS)) == \
@@ -280,8 +280,8 @@ def test_api_top(tmp_path, monkeypatch):
     assert [f["key"] for f in j["factors"]] == ["dry", "vol", "ready"]
     assert c.get("/api/top?date=2026-11-14").status_code == 404
     j2 = c.get(f"/api/top?min_liq=0&n=1&all=false&setup=all").json()
-    jd = c.get(f"/api/top?date={ds[-1]}&min_liq=0").json()                       # mặc định công thức mới: 4 điểm vào
-    assert jd["setup"] == sorted(rank.SETUPS) and all(x["setup"] for x in jd["rows"])
+    jd = c.get(f"/api/top?date={ds[-1]}&min_liq=0").json()                       # mặc định công thức mới: mọi mã được xếp
+    assert jd["setup"] == [] and [x["sym"] for x in jd["rows"]] == [x["sym"] for x in j["rows"]]
     assert len(j2["rows"]) <= 1 and all(x["eligible"] for x in j2["rows"])
 
 

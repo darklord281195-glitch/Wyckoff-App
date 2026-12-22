@@ -110,7 +110,7 @@ def lessons(p, plan, light, setup_fails, sales, rule, days, settings=None, r_rea
             "Khoảng cắt lỗ trên 8% thường là mua xa điểm vào: chờ điểm gần hỗ trợ hơn, hoặc giảm khối lượng.")
     if settings and p.get("qty") and px > stop0 and light != "red":      # đèn đỏ: đã có mục riêng (không mở lệnh)
         cap = settings["capital"] * 1e6
-        risk_pct = p["qty"] * (px - stop0) * 1000 / cap * 100 if cap else 0
+        risk_pct = p["qty"] * (px - stop0) / p.get("adj", 1) * 1000 / cap * 100 if cap else 0      # tiền thật lúc mua
         allow = settings["risk_pct"] * LIGHT_FACTOR.get(light or "", 1.0)
         if risk_pct > max(allow, 0.05) * 1.5:
             bad("Khối lượng quá lớn so với mức rủi ro",
@@ -181,7 +181,7 @@ def build(positions, sales_by_pos, bars_of, plan_at, backtest_avg_r=None, settin
         r_real = _r(p["entry_px"], stop0, fills, left, last_c)
         r_rule = _r(p["entry_px"], stop0, rule_fills, rule["left"], last_c)
         items.append(dict(
-            id=p["id"], sym=p["sym"], kind=p.get("kind"), entry_d=p["entry_d"], entry_px=p["entry_px"], stop0=stop0,
+            id=p["id"], sym=p["sym"], kind=p.get("kind"), entry_d=p["entry_d"], entry_px=p["entry_px"], adj=p.get("adj", 1), stop0=stop0,
             qty=qty, status=p["status"], last_sale=sales[-1]["d"] if sales else None,
             r_real=r_real, r_rule=r_rule,
             diff=None if r_real is None or r_rule is None else round(r_real - r_rule, 2),

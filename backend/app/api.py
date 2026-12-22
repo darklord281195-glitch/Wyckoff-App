@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 
 from .db import connect
 from .config import LOG_DIR, MIN_LIQ_BIL
-from .core.data import get_ohlcv, fetch_remote, add_atc, fetch_trades
-from .core.wyckoff import analyse, trim, ANALYSIS_DAYS
+from .core.data import MATCH_TOL, adj_factor, get_ohlcv, fetch_remote, add_atc, fetch_trades
+from .core.wyckoff import analyse, rs_line, trim, ANALYSIS_DAYS
 from .core.market import traffic_light, breadth_history, market_review
 from .core.positions import simulate
 from .core.foreign import get_foreign, MAX_SESSIONS as FX_MAX
@@ -19,6 +19,7 @@ from .core import forward as forward_mod
 from .core import fundamentals as fund
 from .core import flow as flow_mod
 from .core import paper as paper_mod
+from .core import topbook
 from .core import mcdx as mcdx_mod
 from .universe import GROUP_NAMES, INDEX, group_of, watchlist, listing, sectors
 from . import scan as scan_mod
@@ -234,7 +235,7 @@ def top(date: str | None = None, min_liq: float = Query(MIN_LIQ_BIL, ge=0), n: i
     all=false: chỉ mã có điểm mua (mặc định: new = mọi mã, old = chỉ mã có điểm mua). vs: so thứ hạng với phiên trước
     (prev) hoặc 1 tuần trước (week). both = mã nằm trong top n của cả hai công thức (mỗi công thức theo mặc định).
     setup: lọc điểm vào đẹp, danh sách khóa cách nhau dấu phẩy trong rank.SETUPS (spring, near, sos, lps); 'all' = mọi
-    mã; bỏ trống = mặc định của công thức (mới: cả 4 điểm vào; cũ: mọi mã có điểm mua)."""
+    mã; bỏ trống = mặc định của công thức (mới: mọi mã được xếp; cũ: mọi mã có điểm mua)."""
     setups = (set(rank_mod.DEFAULT_SETUPS[formula] or ()) if setup is None
               else {s for s in setup.split(",") if s in rank_mod.SETUPS}) or None
     d = _session(date)
@@ -265,6 +266,12 @@ def top(date: str | None = None, min_liq: float = Query(MIN_LIQ_BIL, ge=0), n: i
                 setups=dict(rank_mod.SETUPS), setup=sorted(setups or []),
                 n_setup={k: sum(x.get("setup") == k and x["total"] is not None for x in rows) for k in rank_mod.SETUPS},
                 rows=out, dropped=dropped, validation=_validation("rank_bt_ref" if formula == "old" else "rank_bt"))
+
+
+@app.get("/api/topbook")
+def topbook_get():
+    """Sổ Top 10 (giấy): việc phiên tới, mã đang giữ, lệnh đã bán, so với VNINDEX; history = cùng luật trên lịch sử."""
+    return dict(topbook.score(conn), history=topbook.history(conn))
 
 
 @app.get("/api/signals")
@@ -351,6 +358,9 @@ def symbol(code: str, at: dt.date | None = None, start: dt.date | None = Query(N
         raise HTTPException(400, "Ngày bắt đầu phải trước ngày kết thúc")
     R, res = _analysis(code, at, start)
     full = get_ohlcv(conn, code, 10000, refresh=False)
+    rs = rs_line(full, get_ohlcv(conn, INDEX, 10000, refresh=False), R[-1]["d"]) if len(code) == 3 else None
+    if rs:
+        rs["dry"] = rank_mod.factors(res or {}, R)["dry"]     # cung cạn, cùng cách tính với bảng Top
     n_fx = _fx_sessions(code, at, res)
     fx, fx_err = get_foreign(conn, code, at, n_fx) if len(code) == 3 else ([], None)   # khối ngoại, tự doanh: chỉ cổ phiếu
     prop, prop_err = get_prop(conn, code, at, n_fx) if len(code) == 3 else ([], None)
@@ -366,7 +376,7 @@ def symbol(code: str, at: dt.date | None = None, start: dt.date | None = Query(N
     info = lst.get(code, {})
     return dict(sym=code, groups=group_of(code, lst), name=info.get("name"), floor=info.get("floor"),
                 sector=info.get("icb_name"), unit="pt" if len(code) > 3 else "k",    # VNM, VND... là cổ phiếu
-                ohlcv=full,
+                ohlcv=full, rs=rs,
                 analysis=res, signals=signals(120, code, at), at=at, start=start, foreign=fx, foreign_error=fx_err, proprietary=prop, proprietary_error=prop_err, plan_stats=dict(st) if st else None,
                 scenario_stats=dict(light=light, rows=sc), fundamentals=fundamentals, in_watchlist=code in watchlist(conn),
                 market_review=_market_review(at) if code == INDEX else None)
@@ -525,6 +535,12 @@ def intraday(date: str | None = None):
         "SELECT date, sym, kind, text, at FROM intraday_alerts WHERE date=? ORDER BY at DESC, sym", (d,))]
 
 
+@app.get("/api/bell")
+def bell():
+    """Chuông trên web: mã đạt kịch bản mua đẹp hôm nay, lịch sử của luật, và việc quét có đang chạy không."""
+    return dict(rows=[r for r in intraday() if r["kind"] == "buy"], history=paper_mod.history_line(conn), **health_mod.bell_state(conn))
+
+
 @app.get("/api/paper")
 def paper_get(live: int = 0):
     """Sổ lệnh thử nghiệm: từng lệnh app tự mua + kết quả theo luật bán, tổng hợp theo nhóm điều kiện.
@@ -533,6 +549,9 @@ def paper_get(live: int = 0):
     if live:
         syms = sorted({x["sym"] for x in paper_mod.score(conn)["items"] if x["status"] == "đang giữ"})
         bars = intraday_mod._today_bars(syms, dt.datetime.now(VN_TZ).date().isoformat(), fetch_remote)
+        # sổ còn ở thang giá trong DB tới lần quét 15h30: đúng ngày GDKHQ thì đưa giá đang khớp về thang đó để lãi/lỗ không sai
+        bars = {s: dict(b[-1], c=b[-1]["c"] / adj_factor(b, (get_ohlcv(conn, s, 60, refresh=False) or [None])[-1]))
+                for s, b in bars.items()}
     return paper_mod.score(conn, bars)
 
 
@@ -553,6 +572,13 @@ def portfolio_risk():
     return _portfolio_risk()
 
 
+def _live_day(typed: dt.date | None, now: dt.datetime | None = None) -> str | None:
+    """Hôm nay, nếu lệnh đang ghi là của phiên hôm nay (ngày để trống hoặc nhập hôm nay, từ 9h thứ 2–6). Nến hôm nay tới 15h30
+    mới vào DB; lùi ngày về phiên trước thì nhật ký chấm nhầm phiên, và đúng ngày GDKHQ giá vừa ghi bị quy đổi oan."""
+    now = now or dt.datetime.now(VN_TZ)
+    return now.date().isoformat() if typed in (None, now.date()) and now.weekday() < 5 and now.hour >= 9 else None
+
+
 @app.post("/api/positions")
 def pos_add(item: PositionIn):
     code = item.sym.strip().upper()
@@ -565,7 +591,7 @@ def pos_add(item: PositionIn):
         raise HTTPException(400, f"Cắt lỗ {stop or '–'} không thấp hơn giá vào {entry_px}: lệnh mua ngoài kế hoạch "
                                  "(kế hoạch mua ở vùng khác) - hãy nhập mốc cắt lỗ của bạn.")
     conn.execute("INSERT INTO positions(sym,kind,entry_d,entry_px,qty,stop,stop0,targets,note) VALUES (?,?,?,?,?,?,?,?,?)",
-                 (code, plan.get("kind"), R[-1]["d"], entry_px, item.qty, stop, stop, json.dumps(targets), item.note))
+                 (code, plan.get("kind"), _live_day(item.entry_d) or R[-1]["d"], entry_px, item.qty, stop, stop, json.dumps(targets), item.note))
     conn.execute("INSERT OR IGNORE INTO watchlist(sym) VALUES (?)", (code,))   # để luôn được quét; "đang giữ" tính từ Danh mục
     conn.commit()
     return pos_list()
@@ -583,7 +609,7 @@ def pos_sell(pid: int, item: SellIn):
     if left is not None and qty > left:
         raise HTTPException(400, f"Chỉ còn giữ {left} cp")
     last = conn.execute("SELECT d, c FROM ohlcv WHERE sym=? ORDER BY d DESC LIMIT 1", (row["sym"],)).fetchone()
-    d = item.d.isoformat() if item.d else last["d"]
+    d = item.d.isoformat() if item.d else _live_day(None) or last["d"]
     if d < row["entry_d"]:
         raise HTTPException(400, "Ngày bán trước ngày mua")
     conn.execute("INSERT INTO sales(pos_id, d, px, qty) VALUES (?,?,?,?)", (pid, d, item.px or last["c"], qty))
@@ -599,14 +625,17 @@ def pos_sell(pid: int, item: SellIn):
 def sales_list():
     """Lịch sử bán, mới nhất trước; lãi/lỗ sau phí (mua 0,15%, bán 0,15% + thuế 0,1%)."""
     rows = conn.execute(
-        "SELECT s.id, s.d, s.px, s.qty, p.id AS pos_id, p.sym, p.entry_d, p.entry_px FROM sales s "
+        "SELECT s.id, s.d, s.px, s.qty, p.id AS pos_id, p.sym, p.entry_d, p.entry_px, s.adj, p.adj AS p_adj FROM sales s "
         "JOIN positions p ON p.id = s.pos_id "
         "UNION ALL "   # lệnh đóng trước khi có bảng sales: coi như một lần bán hết
-        "SELECT NULL, exit_d, exit_px, qty, id, sym, entry_d, entry_px FROM positions p "
+        "SELECT NULL, exit_d, exit_px, qty, id, sym, entry_d, entry_px, adj, adj FROM positions p "
         "WHERE status='closed' AND NOT EXISTS (SELECT 1 FROM sales WHERE pos_id=p.id) "
         "ORDER BY 2 DESC, 1 DESC").fetchall()
     out = []
     for r in rows:
+        # theo giá ngày bán: cổ tức sau khi bán không đổi tiền đã lãi / lỗ, cổ tức trong lúc giữ (k) thì trừ vào giá vốn
+        k = r["p_adj"] / r["adj"]
+        r = dict(r, px=r["px"] / r["adj"], entry_px=r["entry_px"] / r["p_adj"] * (k if abs(k - 1) > MATCH_TOL else 1))
         net = r["px"] * (1 - SELL_FEE) - r["entry_px"] * (1 + BUY_FEE)   # nghìn đồng / cp
         out.append(dict(r, pnl=round(net / (r["entry_px"] * (1 + BUY_FEE)) * 100, 1),
                         pnl_vnd=round(net * 1000 * r["qty"]) if r["qty"] else None))

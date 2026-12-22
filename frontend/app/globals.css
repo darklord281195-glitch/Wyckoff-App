@@ -153,6 +153,14 @@ th .tip { text-decoration: underline dotted; text-decoration-color: var(--muted)
 .badge.yellow { background: rgba(224, 167, 46, .16); color: var(--warn); }
 .badge.red { background: rgba(224, 72, 63, .12); color: var(--down); }
 
+/* Chuông mua đẹp: bảng thả dưới thanh trên cùng, thẳng mép phải của thanh (khung rộng tối đa 1320px) */
+.bell { position: fixed; inset: 58px max(16px, calc(50vw - 644px)) auto auto; margin: 0; width: min(440px, calc(100vw - 32px)); max-height: 75vh;
+  color: var(--fg); box-shadow: var(--shadow-lg); }
+.bell ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.bell li a { color: var(--accent); font-weight: 600; }
+.bell p { margin: 10px 0 0; font-size: 13px; }
+.bell .btn { margin-top: 12px; }
+
 /* Đánh giá thị trường (trang VNINDEX) */
 .mr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin-top: 14px; }
 @media (max-width: 860px) { .mr-grid { grid-template-columns: 1fr; } }

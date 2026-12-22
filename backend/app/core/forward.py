@@ -4,7 +4,8 @@ Khác backtest ở chỗ chỉ dùng tín hiệu đã thực sự báo, nên sau
 import bisect
 import json
 
-from .data import get_ohlcv
+from .data import adj_factor, get_ohlcv
+from .plan import scaled
 from .positions import simulate
 from .costs import slip_for
 from . import signals as sig
@@ -34,6 +35,8 @@ def score(conn, live_only=True, wait=None, slip=None, fees=None):
             D = [r["d"] for r in R]
             i = bisect.bisect_right(D, s["date"]) - 1
             if i >= 0 and D[i] == s["date"]:
+                p = scaled(p, adj_factor(R, data))        # sau khi báo có cổ tức / chia cổ phiếu thì giá R đã khác lúc báo
+                it.update({k: p.get(k) for k in ("entry_lo", "entry_hi", "stop")})
                 f, px, j = bt._fill(R, i, p)
                 if f is None:
                     pending = j == len(R) - 1 and j - i < wait and R[j]["c"] >= p["stop"]

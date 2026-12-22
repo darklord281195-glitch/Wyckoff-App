@@ -66,6 +66,20 @@ def test_api_session_dates(tmp_path, monkeypatch):
     assert all(x["date"] <= "2026-10-15" for x in s["signals"])
 
 
+def test_symbol_rs_line(tmp_path, monkeypatch):
+    """RS so VNINDEX và KL 10/60 phiên đọc tại phiên đang xem, đường vẽ đủ mọi nến; chỉ số thì không có RS."""
+    monkeypatch.setattr(api, "conn", _db(tmp_path))
+    c = TestClient(api.app)
+    s = c.get("/api/symbols/TCH?at=2026-10-15").json()
+    rs, R = s["rs"], [r for r in json.load(open(FX / "TCH.json")) if r["d"] <= "2026-10-15"]
+    idx = {r["d"]: r["c"] for r in json.load(open(FX / "VNINDEX.json"))}
+    q = [r["c"] / idx[r["d"]] for r in R[-120:]]
+    assert rs["d"] == "2026-10-15" and rs["now"] == round(q[-1] / max(q) * 100, 1)
+    assert rs["dry"] == round(sum(r["v"] for r in R[-10:]) / 10 / (sum(r["v"] for r in R[-60:]) / 60), 3)
+    assert len(rs["v"]) == len(rs["hi"]) == len(s["ohlcv"]) and rs["v"][-1] is not None
+    assert c.get("/api/symbols/VNINDEX").json()["rs"] is None
+
+
 def test_scan_latest_fills_mcdx_for_old_scans(tmp_path, monkeypatch):
     """Bản quét trước khi có MCDX (không có trường mcdx): API tự tính từ giá đóng cửa, khớp cách tính của scan.py."""
     from app.core import mcdx

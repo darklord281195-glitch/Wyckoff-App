@@ -3,7 +3,7 @@ Kỳ vọng lấy từ các phân tích đã xác nhận bằng tay với skill 
 import json
 from pathlib import Path
 import pytest
-from app.core.wyckoff import analyse
+from app.core.wyckoff import analyse, rs_line
 from app.core import signals as sig
 from app.fmt import num, price
 
@@ -78,6 +78,20 @@ def test_traffic_light_takes_most_cautious():
 def test_rs_present():
     r = analyse(load("TCH"), IDX)
     assert r["rs5"] is not None and r["rs20"] is not None
+
+
+def test_rs_line():
+    price = {3: 40.0, 100: 20.0, 122: 30.0, 125: 80.0, 129: 20.0}
+    R = [dict(d=f"{i:03d}", c=price.get(i, 10.0)) for i in range(130)]
+    idx = [dict(d=f"{i:03d}", c=200.0 if i == 129 else 100.0) for i in range(130) if i != 50]
+    x = rs_line(R, idx, "129")
+    assert (x["d"], x["now"], x["peak"]) == ("129", 12.5, "125")          # 20/200 so với đỉnh 80/100
+    assert len(x["v"]) == len(x["hi"]) == 130 and x["v"][50] is None and x["hi"][118] is None
+    assert x["v"][125] == x["hi"][129] == 100 and x["hi"][122] == 50      # đỉnh 120 phiên tới phiên 122 = 40/100
+    y = rs_line(R, idx, "122")                                            # xem lại phiên cũ: không dùng đỉnh sau đó
+    assert (y["now"], y["peak"]) == (75.0, "003")
+    assert rs_line(R, idx, "123")["peak"] == "122"                        # phiên 003 đã ra khỏi 120 phiên
+    assert rs_line(R, idx, "118") is None and rs_line(R[:100], idx, "129") is None
 
 
 def test_vn_format():
