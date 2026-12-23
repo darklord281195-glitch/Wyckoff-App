@@ -263,6 +263,13 @@ def test_format_message_top():
     assert "🏆" not in base
 
 
+def test_format_message_light_change():
+    msg = lambda light, was: scan.format_message("2026-11-27", dict(c=1700, chg=0.5, light=light, text="x"), [], {}, [], was=was)
+    assert "🔔 Đèn vừa đổi: đèn đỏ → đèn vàng." in msg("yellow", "red") and "chờ thứ 6" in msg("yellow", "red")
+    assert "đèn vàng → đèn đỏ." in msg("red", "yellow") and "chờ thứ 6" not in msg("red", "yellow")
+    assert not any("🔔" in msg(*x) for x in (("red", "red"), ("red", None), ("?", "red"), ("red", "?")))
+
+
 # ------------------------------------------------------------------ API
 def test_api_top(tmp_path, monkeypatch):
     conn = _db(tmp_path)

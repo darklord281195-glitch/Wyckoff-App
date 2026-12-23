@@ -140,8 +140,7 @@ export default function PaperCard() {
             <thead><tr><th>Mã</th><th>Mua</th><th className="n">Giá</th>
               <th className="n" title="Giá đóng cửa (sau ATC) phiên mua, lệch % so với giá mua lúc 14h10. Rê chuột: R nếu mua ở giá đóng cửa"><span className="tip">Đóng cửa</span></th><th className="n">Cắt lỗ</th><th>Đèn</th><th className="n">KL</th><th className="n">Lời/lỗ</th>
               <th>Trạng thái</th><th className="n" title="Giá đóng cửa phiên mới nhất"><span className="tip">Giá mới nhất</span></th>
-              <th className="n" title="Lãi/lỗ sau phí, thuế, trượt giá; lệnh đang giữ tính theo giá mới nhất"><span className="tip">Lãi/lỗ %</span></th><th className="n">R</th>
-              <th>Việc gần nhất</th></tr></thead>
+              <th className="n" title="Lãi/lỗ sau phí, thuế, trượt giá; lệnh đang giữ tính theo giá mới nhất"><span className="tip">Lãi/lỗ %</span></th><th className="n">R</th></tr></thead>
             <tbody>
               {d.items.map((x) => {
                 const e = x.events[x.events.length - 1];
@@ -157,12 +156,12 @@ export default function PaperCard() {
                     <td><Lamps light={x.light} /></td>
                     <td className="n">{x.vx == null ? "–" : "x" + num(x.vx, 1)}</td>
                     <td className="n">{x.rr == null ? "–" : num(x.rr, 1)}</td>
-                    <td>{x.status}{x.exit_why ? ` · ${x.exit_why}` : ""}{x.exit_d ? ` ${fullDate(x.exit_d)}` : ""}</td>
+                    <td style={{ whiteSpace: "normal", minWidth: 220 }}>{x.status}{x.exit_why ? ` · ${x.exit_why}` : ""}{x.exit_d ? ` ${fullDate(x.exit_d)}` : ""}
+                      {e && <span className="sub2">{fullDate(e.d)}: {e.text}</span>}</td>
                     <td className="n">{x.last == null ? "–" : price(x.last)}
                       {x.last_d && <span className="muted small"> {x.live ? "trong phiên" : fullDate(x.last_d).slice(0, 5)}</span>}</td>
                     <td className={`n ${signTone(x.ret)}`}>{x.ret == null ? "–" : (x.ret > 0 ? "+" : "") + num(x.ret, 2) + "%"}</td>
                     <td className={`n ${signTone(x.R)}`} style={{ fontWeight: 600 }}>{r(x.R)}</td>
-                    <td style={{ whiteSpace: "normal", minWidth: 220, lineHeight: 1.4 }} className="muted">{e ? `${fullDate(e.d)}: ${e.text}` : ""}</td>
                   </tr>
                 );
               })}

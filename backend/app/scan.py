@@ -14,7 +14,7 @@ from .core.data import get_ohlcv, sync_many
 from .core.foreign import sync_foreign, net_sum
 from .core.proprietary import sync_prop
 from .core.wyckoff import analyse, trim
-from .core.market import traffic_light
+from .core.market import LIGHT_NAME, traffic_light
 from .core import signals as sig
 from .universe import universe, watchlist, refresh_listing, listing, INDEX
 from .core import corpact
@@ -52,15 +52,16 @@ GAP_SESSIONS = 60                 # chỉ dò phiên bị sót trong chừng nà
 
 
 def missing_sessions(conn, before: str) -> list[str]:
-    """Phiên giao dịch trước `before` có nến VNINDEX nhưng chưa quét (máy tắt hôm đó), từ cũ tới mới.
-    Không dò trước phiên đầu tiên từng quét."""
+    """Phiên giao dịch trước `before` có nến VNINDEX nhưng chưa quét (máy tắt hôm đó) hoặc mới quét dở giữa phiên
+    (cờ partial), từ cũ tới mới. Không dò trước phiên đầu tiên từng quét."""
     first = conn.execute("SELECT min(date) FROM scan_results WHERE sym=?", (INDEX,)).fetchone()[0]
     if not first:
         return []
     days = [r[0] for r in conn.execute("SELECT d FROM ohlcv WHERE sym=? AND d<? ORDER BY d DESC LIMIT ?",
                                        (INDEX, before, GAP_SESSIONS))]
-    done = {r[0] for r in conn.execute("SELECT date FROM scan_results WHERE sym=?", (INDEX,))}
-    return sorted(d for d in days if d > first and d not in done)
+    done = {d for d, x in conn.execute("SELECT date, data FROM scan_results WHERE sym=?", (INDEX,))
+            if not (json.loads(x) or {}).get("partial")}
+    return sorted(d for d in days if d >= first and d not in done)
 
 
 def fill_gaps(conn, before: str, log) -> list[str]:
@@ -93,7 +94,8 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
     if not IDX or (at and IDX[-1]["d"] != at):
         raise ValueError(f"Phiên {at} không có nến VNINDEX (không phải ngày giao dịch hoặc chưa có dữ liệu)")
     scan_date = IDX[-1]["d"]
-    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date().isoformat()
+    now = health.now_vn()
+    today = now.date().isoformat()
     if refresh and not dry_run and scan_date < today:
         # nghỉ lễ / cuối tuần: VNINDEX không có nến hôm nay -> không quét, không gửi Telegram
         log.info("Không có phiên %s (VNINDEX mới nhất %s, nghỉ lễ?): bỏ qua lần quét", today, scan_date)
@@ -175,7 +177,7 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
             conn.execute("INSERT OR REPLACE INTO scan_results(date,sym,stage,data) VALUES (?,?,?,?)",
                          (scan_date, s, r["tag"], json.dumps(r, ensure_ascii=False)))
             conn.execute("DELETE FROM signals WHERE date=? AND sym=?", (scan_date, s))   # quét lại cùng ngày
-            xs = sig.build(s, r, prev, s in wl, data_mod.adj_factor(R, prev))
+            xs = sig.build(s, r, prev, s in wl or s in held, data_mod.adj_factor(R, prev))
             if s in held:      # R chỉ có ~420 ngày, lệnh có thể mua sớm hơn -> lấy đủ lịch sử
                 xs += sig.position_alerts(s, held[s], [b for b in get_ohlcv(conn, s, 4000, refresh=False) if b["d"] <= scan_date], r.get("rs20"),
                                           (lst.get(s) or {}).get("floor") or "UPCOM")
@@ -197,6 +199,7 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
     breadth = round(100 * sum(r["c"] > r["ma50"] for r in liq) / len(liq)) if len(liq) >= 30 else None
     if idx_res:
         idx_res["breadth"] = breadth
+        idx_res["partial"] = scan_date == today and now.time() < tape.CLOSE    # nến hôm nay còn dở: chưa tính là đã quét phiên
     market = traffic_light(idx_res, breadth)
     conn.execute("INSERT OR REPLACE INTO scan_results(date,sym,stage,data) VALUES (?,?,?,?)",
                  (scan_date, INDEX, idx_res and idx_res["tag"], json.dumps(idx_res, ensure_ascii=False)))
@@ -212,14 +215,15 @@ def run(groups=None, symbols=None, dry_run=False, photos=True, refresh=True, log
     conn.commit()
     log.info("Phân tích %d mã, bỏ qua %d mã (dưới 120 phiên hoặc không giao dịch phiên %s)",
              len(results), skipped, scan_date)
-    top10 = None
+    top10 = was = None
     if not symbols and not groups:          # Top 10 tiềm năng: lưu snapshot phiên (kể cả phiên cũ), so với phiên trước
         try:
             top10 = rank_mod.daily_top(conn, scan_date, market["light"])
+            was = top10["prev"] and rank_mod.light_at(conn, top10["prev"])
         except Exception as e:
             log.warning("Không tính được Top 10 tiềm năng: %s", e)
 
-    msg = format_message(scan_date, market, all_sigs, results, errors, hidden, kinds, top10)
+    msg = format_message(scan_date, market, all_sigs, results, errors, hidden, kinds, top10, was)
     fb = sorted(data_mod.FALLBACK_USED) if refresh else []
     if fb:
         log.warning("VNDirect lỗi: %d mã lấy giá từ nguồn dự phòng DNSE: %s", len(fb), ", ".join(fb))
@@ -292,11 +296,15 @@ def format_top(top: dict, light: str | None = None) -> list[str]:
     return out
 
 
-def format_message(scan_date, market, sigs, results, errors, hidden=(), kinds=(), top=None) -> str:
+def format_message(scan_date, market, sigs, results, errors, hidden=(), kinds=(), top=None, was=None) -> str:
+    """was: màu đèn của phiên quét trước (None = không so)."""
     c = market.get("c")
     head = (f"📊 Wyckoff {fmt.date_full(scan_date)} · VNINDEX {fmt.num(c, 2)} ({fmt.pct(market.get('chg') or 0, 2)}) "
             f"{LIGHT_ICON[market['light']]}\n{market['text']}") if c else "📊 Wyckoff"
     lines = [head]
+    if was != market["light"] and was in LIGHT_NAME and market["light"] in LIGHT_NAME:
+        lines.append(f"\n🔔 Đèn vừa đổi: {LIGHT_NAME[was].lower()} → {LIGHT_NAME[market['light']].lower()}."
+                     + (" Đèn có thể đỏ lại ngay, đừng mua vội: chờ thứ 6 xem Sổ Top 10." if was == "red" else ""))
     if hidden:
         what = "tín hiệu mua" if set(kinds) == set(sig.BUY) else "tín hiệu " + "/".join(kinds)
         lines.append(f"\n{LIGHT_ICON[market['light']]} Đèn {'đỏ' if market['light'] == 'red' else 'vàng'}: "
@@ -336,7 +344,7 @@ def format_message(scan_date, market, sigs, results, errors, hidden=(), kinds=()
     return "\n".join(lines)
 
 
-RETRIES, RETRY_WAIT = 2, 600      # chưa có nến hôm nay: thử lại sau 10 và 20 phút (trong giới hạn 30 phút của task)
+RETRIES, RETRY_WAIT = 2, 600      # chưa có nến hôm nay: thử lại sau 10 và 20 phút (trong giới hạn 45 phút của task)
 
 
 def run_with_retry(do, log):
@@ -420,6 +428,10 @@ def main():
         health.record(connect(), "backup", started, "error", dict(error=str(e)[:300]))
     if not (a.offline or a.symbols or a.groups or r.get("skipped")):
         save_tape(connect(), r["date"], log)
+        try:
+            backup.backup()                      # ghi lại cho đủ: bản ở trên chưa có khớp lệnh phiên này
+        except Exception as e:
+            log.warning("Không sao lưu được khớp lệnh: %s", e)
 
 
 if __name__ == "__main__":

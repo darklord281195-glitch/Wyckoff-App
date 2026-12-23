@@ -7,6 +7,6 @@ if not exist "%ROOT%\frontend\.next\BUILD_ID" (
   echo Dang build frontend lan dau...
   cd /d %ROOT%\frontend && call npm run build
 )
-start "Wyckoff Web" cmd /k "cd /d %ROOT%\frontend && npx next start -p 3000"
+start "Wyckoff Web" cmd /k "cd /d %ROOT%\frontend && npx next start -p 3000 -H 127.0.0.1"
 timeout /t 5 >nul
 start http://localhost:3000

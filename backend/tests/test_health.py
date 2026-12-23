@@ -50,6 +50,16 @@ def test_status_levels(tmp_path, monkeypatch):
     assert _by_key(health.status(conn, at(2026, 11, 30, 17), tasks=lambda: None))["scan"]["level"] == "warn"   # nghỉ lễ
 
 
+def test_half_scanned_session(tmp_path, monkeypatch):
+    """Bấm Quét lại giữa phiên rồi lần quét 15:30 không chạy: từ 16:00 báo lỗi, còn trong phiên thì chưa."""
+    monkeypatch.setattr(health, "BACKUP_DIR", tmp_path)
+    conn = _db(tmp_path)
+    conn.execute("UPDATE scan_results SET data=? WHERE sym='VNINDEX'", (json.dumps(dict(liq=50, partial=True)),)); conn.commit()
+    scan = lambda *t: _by_key(health.status(conn, at(2026, 11, *t), tasks=lambda: None))["scan"]
+    assert scan(27, 11)["level"] == "ok"
+    assert scan(27, 16, 30)["level"] == scan(28)["level"] == "error" and "còn dở" in scan(28)["detail"]
+
+
 def test_task_results(tmp_path, monkeypatch):
     monkeypatch.setattr(health, "BACKUP_DIR", tmp_path)
     conn = _db(tmp_path)

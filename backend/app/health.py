@@ -87,8 +87,12 @@ def status(conn, now: dt.datetime | None = None, tasks=windows_tasks) -> dict:
     last_scan = conn.execute("SELECT max(date) FROM scan_results").fetchone()[0]
     job = _last_job(conn, "scan")
     skipped = bool(job and job["status"] == "skipped" and job["started"][:10] >= exp)
+    row = conn.execute("SELECT data FROM scan_results WHERE sym=? AND date=?", (INDEX, exp)).fetchone()
     # 1) quét cuối ngày
-    if last_scan and last_scan >= exp:
+    if row and (json.loads(row[0]) or {}).get("partial"):        # bấm Quét lại giữa phiên rồi lần quét 15:30 không chạy
+        add("scan", "Quét cuối ngày", "error", f"phiên {_day(exp)} mới quét lúc chưa đóng cửa, số liệu còn dở. "
+                                                "Mở Tổng quan bấm Quét lại")
+    elif last_scan and last_scan >= exp:
         add("scan", "Quét cuối ngày", "ok", f"đã quét phiên {_day(last_scan)}"
             + (f", xong lúc {job['finished'][11:16]} ngày {_day(job['finished'][:10])}" if job and job["finished"] else ""))
     elif skipped:
@@ -135,7 +139,7 @@ def status(conn, now: dt.datetime | None = None, tasks=windows_tasks) -> dict:
     add("fundamentals", "BCTC (khối Cơ bản)", "ok" if age is not None and age <= 14 else "warn",
         f"tải lần cuối {_day(fin[:10])} ({age} ngày trước)" if fin else "chưa tải lần nào")
     # 7) sao lưu
-    files = sorted(BACKUP_DIR.glob("portfolio-*.json"), key=lambda p: p.stat().st_mtime) if BACKUP_DIR.exists() else []
+    files = sorted(BACKUP_DIR.glob("portfolio-*.json*"), key=lambda p: p.stat().st_mtime) if BACKUP_DIR.exists() else []
     if files:
         b_age = (time.time() - files[-1].stat().st_mtime) / 86400
         add("backup", "Sao lưu danh mục", "ok" if b_age <= 4 else "warn", f"{files[-1].name} ({b_age:.0f} ngày trước)")

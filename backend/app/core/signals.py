@@ -33,7 +33,7 @@ def plan_text(p: dict | None) -> str:
 
 
 def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool, adj: float = 1.0) -> list[dict]:
-    """prev: kết quả quét phiên trước; adj: hệ số đưa giá trong prev về thang giá của r (khác 1 khi hôm nay là ngày GDKHQ)."""
+    """prev: kết quả quét phiên trước; in_watchlist: mã đang theo dõi hoặc đang giữ; adj: hệ số đưa giá trong prev về thang giá của r (khác 1 khi hôm nay là ngày GDKHQ)."""
     out = []
     if not r or r.get("tag") in (None, "mới tạo đáy"):
         return out
@@ -78,12 +78,12 @@ def build(sym: str, r: dict, prev: dict | None, in_watchlist: bool, adj: float =
         elif r["stage"] in ("BC", "near") and ready >= READY_MIN and (r.get("dist") or -99) >= -8:
             add("Tiềm năng sớm", f"{sym} {_p(r['c'])} · điểm {ready} · cách trần {pct(r['dist'])} · {pt}")
 
-    # đang có lời mà xuất hiện cung -> cân nhắc chốt lời một phần
-    if r.get("supply") and (r["stage"] in ("D", "E") or in_watchlist):
+    # đang có lời mà xuất hiện cung -> cân nhắc chốt lời một phần. Mã kém thanh khoản không theo dõi thì không cảnh báo
+    if r.get("supply") and (in_watchlist or liquid and r["stage"] in ("D", "E")):
         add("Chốt lời?", f"{sym} {_p(r['c'])} · KL x{num(r.get('vx') or 0, 1)} nhưng đóng gần đáy phiên: dấu hiệu cung")
 
-    # cảnh báo cho mã đang theo dõi hoặc vừa ở Pha D
-    if prev and (in_watchlist or prev.get("stage") == "D"):
+    # cảnh báo cho mã đang theo dõi, hoặc mã đủ thanh khoản vừa ở Pha D
+    if prev and (in_watchlist or liquid and prev.get("stage") == "D"):
         if prev.get("stage") == "D" and r["stage"] in ("failed", "BC"):
             add("Rời Pha D", f"{sym} {_p(r['c'])} · {prev.get('tag')} → {r['tag']}")
         pstop = (prev.get("plan") or {}).get("stop") or (prev.get("levels") or {}).get("invalid")

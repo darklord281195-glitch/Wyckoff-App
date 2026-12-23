@@ -1,4 +1,5 @@
 """Xem lại phiên cũ: quét lại một phiên từ dữ liệu đã có (không Telegram) và API nhận ngày."""
+import datetime as dt
 import json
 import warnings
 from pathlib import Path
@@ -164,6 +165,29 @@ def test_full_scan_fills_missed_sessions(tmp_path, monkeypatch):
     assert r["date"] == days[-1] and len(sent) == 1
     assert scan.missing_sessions(conn, days[-1]) == []
     assert conn.execute("SELECT count(*) FROM scan_results WHERE date=?", (days[3],)).fetchone()[0] == len(SYMS) + 1
+
+
+def test_scan_during_session_is_redone(tmp_path, monkeypatch):
+    """Bấm Quét lại lúc 10h rồi 15:30 không quét được: hôm sau phiên đó phải được quét lại bằng nến đủ. Kèm dòng báo đèn đổi màu."""
+    conn = _db(tmp_path)
+    monkeypatch.setattr(scan, "connect", lambda: connect(tmp_path / "t.db"))
+    monkeypatch.setattr(scan, "universe", lambda c, g=None: SYMS)
+    clock = lambda d, hh: monkeypatch.setattr(scan.health, "now_vn", lambda: dt.datetime.combine(dt.date.fromisoformat(d), dt.time(hh)))
+    vni = lambda d: json.loads(conn.execute("SELECT data FROM scan_results WHERE sym='VNINDEX' AND date=?", (d,)).fetchone()[0])
+    d1, d2 = [r[0] for r in conn.execute("SELECT d FROM ohlcv WHERE sym='VNINDEX' ORDER BY d DESC LIMIT 2")][::-1]
+    cols = "sym,d,o,h,l,c,v"
+    full = [tuple(r) for r in conn.execute(f"SELECT {cols} FROM ohlcv WHERE d>=?", (d1,))]
+    conn.execute("DELETE FROM ohlcv WHERE d=?", (d2,)); conn.execute("UPDATE ohlcv SET v=v/4 WHERE d=?", (d1,)); conn.commit()
+
+    clock(d1, 10); scan.run(dry_run=True, refresh=False)
+    half = vni(d1)
+    assert half["partial"] and scan.missing_sessions(conn, d2) == [d1]
+    conn.executemany(f"INSERT OR REPLACE INTO ohlcv({cols}) VALUES (?,?,?,?,?,?,?)", full); conn.commit()
+    monkeypatch.setattr(scan.rank_mod, "light_at", lambda c, d: "green")
+    clock(d2, 15); r = scan.run(dry_run=True, refresh=False)
+    assert not vni(d1)["partial"] and not vni(d2)["partial"] and scan.missing_sessions(conn, d2) == []
+    assert vni(d1)["v"] > 3 * half["v"]                          # quét lại bằng nến đủ phiên
+    assert "🔔 Đèn vừa đổi: đèn xanh → " in r["message"]
 
 
 def test_gap_fill_error_does_not_break_scan(tmp_path, monkeypatch):

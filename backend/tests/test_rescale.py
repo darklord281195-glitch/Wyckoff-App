@@ -118,7 +118,7 @@ def test_levels_equal_to_a_bar_stay_equal():
 
 def test_break_alert_compares_same_price_scale():
     """TMB 22/12/2026: thưởng 100:183 và 24.141 đ/cp tiền mặt, giá 85,0 thành 21,5; trước đây báo nhầm "Gãy hỗ trợ"."""
-    r = dict(tag="Pha B", stage="B", liq=0, d="2026-12-22", c=23.6, events=[])
+    r = dict(tag="Pha B", stage="B", liq=20, d="2026-12-22", c=23.6, events=[])
     prev = dict(tag="D-LPS", stage="D", d="2026-12-21", c=85.0, plan=dict(stop=69.3))
     k = data.adj_factor([dict(d="2026-12-21", c=21.497), dict(d="2026-12-22", c=23.6)], prev)
     assert k == pytest.approx(0.2529, abs=1e-4)
@@ -126,6 +126,16 @@ def test_break_alert_compares_same_price_scale():
     assert broken(23.6, k) == [] and broken(23.6, 1.0)      # không quy đổi thì báo nhầm
     assert "17.526" in broken(17.0, k)[0]                   # thủng thật vẫn báo, mốc theo giá mới
     assert data.adj_factor([dict(d="2026-12-21", c=85.2)], prev) == 1.0 == data.adj_factor([], prev) == data.adj_factor([], None)
+
+
+def test_small_symbols_warn_only_when_followed():
+    """Mã giao dịch dưới 10 tỷ/ngày chỉ được cảnh báo khi đang theo dõi hoặc đang giữ; mã lớn thì luôn cảnh báo khi vừa ở Pha D."""
+    r = dict(tag="SOS hỏng", stage="failed", d="2026-12-22", c=10, events=[], supply=True)
+    prev = dict(tag="D-LPS", stage="D", d="2026-12-21", c=12, plan=dict(stop=11))
+    kinds = lambda liq, followed, **k: [x["kind"] for x in sig.build("AAA", dict(r, liq=liq, **k), prev, followed)]
+    assert kinds(5, False) == [] == kinds(5, False, tag="E?", stage="E", c=13)
+    assert kinds(5, True) == ["Chốt lời?", "Rời Pha D", "Gãy hỗ trợ"]
+    assert kinds(20, False) == ["Rời Pha D", "Gãy hỗ trợ"] and kinds(20, False, tag="E?", stage="E", c=13) == ["Chốt lời?"]
 
 
 def test_in_session_on_ex_date(conn, monkeypatch):

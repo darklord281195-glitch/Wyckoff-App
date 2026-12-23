@@ -360,6 +360,23 @@ def test_scan_saves_tape_of_liquid_and_watched(tmp_path, monkeypatch):
         assert calls == want and conn.execute("SELECT count(*) FROM tape_daily").fetchone()[0] == len(want)
 
 
+def test_backup_again_after_tape(monkeypatch):
+    """Lưu khớp lệnh chạy sau cùng và chậm: sao lưu trước phòng khi bị tắt ngang, xong khớp lệnh thì sao lưu lại cho đủ."""
+    import logging
+    import sys
+    from app import scan
+    calls = []
+    monkeypatch.setattr(sys, "argv", ["scan"])
+    monkeypatch.setattr(scan, "setup_log", lambda: logging.getLogger("test"))
+    monkeypatch.setattr(scan, "connect", lambda: None)
+    monkeypatch.setattr(scan.health, "record", lambda *a: None)
+    monkeypatch.setattr(scan, "run", lambda **k: dict(date="2026-12-23", n=1, signals=[], errors=[]))
+    monkeypatch.setattr(scan, "save_tape", lambda *a: calls.append("tape"))
+    monkeypatch.setattr(scan.backup, "backup", lambda: calls.append("backup"))
+    scan.main()
+    assert calls == ["backup", "tape", "backup"]
+
+
 def test_trades_api_returns_span_and_saves(tmp_path, monkeypatch):
     from app.core import tape
     from app.core.data import summarize_trades

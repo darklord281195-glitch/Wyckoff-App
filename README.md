@@ -5,7 +5,7 @@ Quét cổ phiếu Việt Nam theo phương pháp Wyckoff mỗi cuối ngày. �
 - **Backend:** Python 3.12, FastAPI, SQLite (`backend/`)
 - **Frontend:** Next.js 15, lightweight-charts (`frontend/`)
 - **Dữ liệu:** giá ngày đã điều chỉnh từ VNDirect dchart (API không chính thức); VNDirect lỗi thì lấy phiên mới từ nguồn dự phòng DNSE (xem *Sức khỏe hệ thống*)
-- **Phạm vi quét:** toàn bộ cổ phiếu niêm yết **HOSE + HNX** (khoảng 710 mã), cộng các nhóm theo dõi tự chọn (`universe.py`) và watchlist. Danh sách mã và ngành ICB cấp 2 tự cập nhật mỗi tuần từ VNDirect finfo. Tải dữ liệu song song 6 luồng, cả lần quét mất khoảng 40 giây. Tín hiệu chỉ báo cho mã có thanh khoản ≥ `MIN_LIQ_BIL`.
+- **Phạm vi quét:** toàn bộ cổ phiếu niêm yết **HOSE + HNX** (khoảng 710 mã), cộng các nhóm theo dõi tự chọn (`universe.py`) và watchlist. Danh sách mã và ngành ICB cấp 2 tự cập nhật mỗi tuần từ VNDirect finfo. Tải dữ liệu song song 6 luồng, cả lần quét mất khoảng 40 giây. Tín hiệu chỉ báo cho mã có thanh khoản ≥ `MIN_LIQ_BIL`; riêng cảnh báo thì thêm mã trong watchlist và mã đang giữ.
 
 > Bộ lọc tự động, cần xem lại biểu đồ trước khi quyết định. Không phải khuyến nghị đầu tư.
 
@@ -27,11 +27,11 @@ copy ..\.env.example ..\.env
 ## Dùng hằng ngày
 | Việc | Lệnh |
 |---|---|
-| Mở web | `scripts\start.bat`, rồi vào http://localhost:3000 |
+| Mở web | `scripts\start.bat`, rồi vào http://localhost:3000 (chỉ mở được trên máy này) |
 | Quét thủ công + gửi Telegram | `scripts\scan.bat` |
 | Quét thử, không gửi | `scripts\scan.bat --dry-run` |
 | Chỉ một số mã / ngành | `scripts\scan.bat --symbols TCH,DPG` · `--groups ck,bds` |
-| Tự động: tự mua thử nghiệm 14:05–14:29 + quét 15:30 + kiểm tra hệ thống 16:30, thứ 2–6 (cảnh báo giá 5 phút/lần chỉ chạy khi gọi `intraday.bat --loop`) | `powershell -ExecutionPolicy Bypass -File scripts\register-task.ps1` |
+| Tự động: tự mua thử nghiệm 14:05–14:29 + quét 15:30 + kiểm tra hệ thống 16:30, thứ 2–6 (cảnh báo giá 5 phút/lần chỉ chạy khi gọi `intraday.bat --loop`). Mọi tác vụ chạy cả khi máy dùng pin | `powershell -ExecutionPolicy Bypass -File scripts\register-task.ps1` |
 | Kiểm tra sức khỏe hệ thống (in ra màn hình; `--notify` gửi Telegram khi có lỗi) | `scripts\health.bat` |
 | Cảnh báo trong phiên, chạy thử 1 lần | `scripts\intraday.bat --dry-run` |
 | Tạo lại kết quả các phiên cũ (không tải dữ liệu, không gửi Telegram) | `scripts\scan.bat --from 2026-11-01 --to 2026-11-19` |
@@ -41,7 +41,7 @@ Log mỗi lần quét: `logs\scan-YYYYMMDD.log`. Quét xong, cửa sổ còn m�
 **Ngày nghỉ lễ:** lần quét tự động thấy VNINDEX chưa có nến hôm nay thì thử lại sau 10 và 20 phút. Vẫn không có thì bỏ qua (không quét, không gửi tín hiệu) và gửi một tin ⚠️ trên Telegram. Nếu hôm đó thật ra có giao dịch (VNDirect cập nhật trễ), mở web bấm Quét lại.
 
 **Sức khỏe hệ thống** (trang **Hệ thống**, chấm màu trên thanh điều hướng; `app/health.py`): mỗi mục ✅ / ⚠️ / ⛔ (trên web: mục cần xem nằm riêng một cột):
-- quét cuối ngày đã có cho phiên gần nhất chưa (sau 16:00 ngày thường phải có phiên hôm nay; lần quét bị bỏ qua vì chưa có nến VNINDEX được coi là nghỉ lễ, chỉ ⚠️);
+- quét cuối ngày đã có cho phiên gần nhất chưa (sau 16:00 ngày thường phải có phiên hôm nay; lần quét bị bỏ qua vì chưa có nến VNINDEX được coi là nghỉ lễ, chỉ ⚠️). Bấm Quét lại giữa phiên (trước 15:00) thì số liệu còn dở; sau 16:00 mà chưa quét lại thì ⛔;
 - dữ liệu giá: nến VNINDEX mới nhất, các mã thanh khoản chưa có phiên đó; số mã lỗi tải trong lần quét cuối;
 - **nguồn dữ liệu**: khi VNDirect lỗi hết lượt thử, app lấy nến ngày từ **DNSE** (cùng đơn vị giá). Chỉ dùng để **nối thêm phiên mới**: các phiên trùng phải khớp giá đóng cửa trong DB (lệch ≤ 0,5%, tránh trộn giá đã/chưa điều chỉnh), KL quy đổi theo tỷ lệ các phiên trùng (VNINDEX của DNSE tính KL cao hơn ~30%); không bao giờ tải lại toàn bộ lịch sử từ DNSE. Tin Telegram cuối ngày ghi rõ mã nào phải dùng nguồn dự phòng;
 - khối ngoại, BCTC, bản sao lưu mới nhất, Telegram đã cấu hình chưa;
@@ -51,7 +51,7 @@ Log mỗi lần quét: `logs\scan-YYYYMMDD.log`. Quét xong, cửa sổ còn m�
 **Xem lại phiên cũ.** Mỗi lần quét lưu kết quả theo ngày phiên (ngày của nến VNINDEX cuối, không phải ngày bấm quét).
 - Trang Tổng quan có ô **Phiên** để chọn các phiên đã quét. Khi xem phiên cũ thì nút Quét lại bị ẩn.
 - Trang mã có ô **Ngày**: chọn ngày nào cũng được, app tính lại phân tích và kế hoạch chỉ với dữ liệu tới ngày đó. Khi xem ngày cũ thì phần ghi nhận lệnh mua bị ẩn.
-- Máy tắt vài hôm: lần quét đầy đủ kế tiếp (tự động, `scan.bat` hoặc nút **Quét lại**) tự quét bù các phiên bị sót trong 60 phiên gần nhất trước khi quét phiên mới nhất, không gửi Telegram cho phiên cũ.
+- Máy tắt vài hôm: lần quét đầy đủ kế tiếp (tự động, `scan.bat` hoặc nút **Quét lại**) tự quét bù các phiên bị sót (kể cả phiên mới quét dở lúc chưa đóng cửa) trong 60 phiên gần nhất trước khi quét phiên mới nhất, không gửi Telegram cho phiên cũ.
 - `--from/--to` tạo lại các phiên theo thứ tự tăng dần, để cờ 🆕 (tín hiệu mới so với phiên trước) đúng. Mỗi phiên mất khoảng 1,5 giây.
 - Một phiên cần ít nhất 120 nến trước đó. Với dữ liệu tải sẵn (khoảng 600 ngày) thì phiên xa nhất tạo lại được là khoảng 6 tháng sau ngày đầu có dữ liệu. Muốn xa hơn thì chạy `app.backtest --backfill` trước.
 - Watchlist và danh sách mã dùng bản hiện tại. Danh mục chỉ tính các lệnh đã mua tới phiên đó và chưa bán hết.
@@ -71,7 +71,7 @@ Màu và kiểu dáng nằm hết ở `frontend/app/globals.css` (đổi màu th
 | 🚀 SOS mới | Hôm nay đóng cửa trên trần AR với KL ≥ 1,5 lần TB20, hoặc đóng cửa giá trần (KL thấp vì hết người bán). Kèm cảnh báo *SOS yếu* nếu đóng cửa nửa dưới phiên (râu trên dài) hoặc biên độ < 0,8 lần TB 20 phiên (nỗ lực không kết quả); chỉ cảnh báo vì backtest lọc bỏ SOS yếu không giúp |
 | 🌱 Spring/Test | Hôm nay là **lần test thứ 2** (Test) sau Spring/ST: đáy Spring/ST cách 3–15 phiên, sau đó đã bật ≥ 5% có phiên tăng KL ≥ TB20, nay lùi lại với đáy cao hơn, KL dưới TB20 **và dưới KL của Spring/ST**, đóng cửa nửa trên phiên. Không báo ngay ngày Spring/ST |
 | 👀 D sớm | Bật ≥ 12% từ Spring/ST lên sát trần, KL ngày tăng > ngày giảm |
-| ⚠️ / ⛔ | Mã đang ở Pha D hoặc trong watchlist rời Pha D, hoặc thủng mốc hỏng |
+| ⚠️ / ⛔ | Rời Pha D, hoặc thủng mốc hỏng: mã trong watchlist, mã đang giữ, và mã ≥ `MIN_LIQ_BIL` vừa ở Pha D |
 | ⛔ 💰 ⏱ 🔼 | Việc cần làm với lệnh đang giữ (xem *Danh mục*): cắt lỗ, chốt lời, hết thời gian, dời cắt lỗ. Luôn xếp đầu tin nhắn |
 | 🔻 UTAD | Mã đang giữ/theo dõi: hôm nay giá đóng cửa lại dưới đỉnh BC sau khi vượt đỉnh (có thể đã đóng cửa trên đỉnh 1–4 phiên), ít nhất 15 phiên sau AR và sau một ST (Pha C; sớm hơn là UT của Pha B, không báo) → cân nhắc siết cắt lỗ |
 
@@ -106,7 +106,7 @@ Không báo mua khi: hôm nay đóng cửa **giá sàn**; mã đang trong vùng 
 - độ rộng (% mã thanh khoản trên MA50): đỏ < 30%, vàng < 50%
 - hai ngưỡng `VNI_RED`/`VNI_GREEN` trong `.env`
 
-Câu mô tả đèn ghi rõ lý do.
+Câu mô tả đèn ghi rõ lý do. Hôm đèn đổi màu, tin Telegram 15:30 có thêm dòng 🔔 (màu cũ → màu mới).
 
 ## Kế hoạch giao dịch (`core/plan.py`)
 | Phần | Cách tính |
@@ -385,7 +385,7 @@ Bán thực tế thì bấm **Bán** trên trang Danh mục (bán được từn
 - Tổng hợp: R TB của bạn, R TB nếu đúng luật, R TB backtest, tổng R mất ở các lệnh có vi phạm.
 - **Điểm sai & cách khắc phục** từng lệnh, viết bằng lời kèm con số và câu "Lần sau: …": mua khi kế hoạch chưa có điểm mua, mua đuổi / dưới vùng mua, mua khi đèn đỏ, lời/lỗ < 2, phiên mua chưa đạt kịch bản mua đẹp (theo nến cả ngày, cùng luật bảng Kiểm tra trước khi mua), cắt lỗ xa hơn 8%, khối lượng vượt mức rủi ro (vốn × % rủi ro × hệ số đèn), cắt lỗ trễ / giữ quá 20 phiên, bán sớm trước tín hiệu (so R thật với R theo luật); kèm các điểm làm tốt. Kế hoạch tại ngày mua tính lại theo luật hiện tại (nếu khác loại kế hoạch lúc ghi nhận thì ghi rõ).
 
-**Sao lưu:** sau mỗi lần quét, danh mục, lịch sử bán, watchlist được ghi ra `backups\portfolio-YYYYMMDD.json` (giữ 30 bản). Khôi phục: `.venv\Scripts\python -m app.backup restore ..\backups\portfolio-YYYYMMDD.json`. Giá OHLCV không sao lưu, mất thì tải lại bằng `app.backtest --backfill`.
+**Sao lưu:** sau mỗi lần quét tự động hoặc `scan.bat` (nút Quét lại trên web thì không), danh mục, lịch sử bán, watchlist, cài đặt, tín hiệu đã báo, sổ thử nghiệm, thứ hạng Top 10 và khớp lệnh từng phiên được ghi ra `backups\portfolio-YYYYMMDD.json.gz` (giữ 30 bản). Khôi phục: `.venv\Scripts\python -m app.backup restore ..\backups\portfolio-YYYYMMDD.json.gz` (bản cũ đuôi `.json` vẫn dùng được). Bản sao lưu nằm cùng ổ cứng với app, nên hỏng ổ là mất cả hai: thỉnh thoảng chép thư mục `backups` ra chỗ khác. Giá OHLCV không sao lưu, mất thì tải lại bằng `app.backtest --backfill`.
 
 ## Backtest
 ```bat
